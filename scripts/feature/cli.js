@@ -1,7 +1,7 @@
 // scripts/feature/cli.js
 // The commands a feature session runs, as `node "<pluginRoot>/scripts/feature/cli.js" <command> …`:
 //   ask      writes a question for the director and prints its id; with --kind build-command,
-//            asks for build commands on Windows (design section 12.2)
+//            asks for build commands on Windows (design section 12.2) and says to end the turn until the answer
 //   stuck    says, once, that a decision can't be put into its shape (after three sent back in a row)
 //   wait-for says the piece has reached a step it can't undo and has nothing else to do until a decision is answered; only
 //            this sets the waiting phase and gives the slot up (asking leaves the piece building on its recommendation)
@@ -264,8 +264,10 @@ async function buildQuestion(found, { worktree, client }) {
 // folder. A question for the director, a build-command question too, that no card could carry
 // (by the composer's own rules: at most four options, none a button that puts a card off but a
 // build-command question's own Not now, words that fit the card) is refused, so it never waits unasked.
+const ASK_FLAGS = ['kind', 'what', 'why', 'option', 'recommend', 'level', 'plan', 'command', 'about', 'cost', 'undo', 'holds', 'meanwhile', 'because'];
+
 export async function ask({ worktree, argv, client }) {
-  const found = flagsOf(argv, ['kind', 'what', 'why', 'option', 'recommend', 'level', 'plan', 'command', 'about', 'cost', 'undo', 'holds', 'meanwhile', 'because'], 'ask');
+  const found = flagsOf(argv, ASK_FLAGS, 'ask');
   const kind = single(found, 'kind') ?? 'question';
   if (!QUESTION_KINDS.includes(kind)) throw new CliError(`--kind is ${QUESTION_KINDS.join(', ')}`);
   const why = needed(found, 'why');
@@ -743,6 +745,10 @@ export async function diff({ worktree, argv, commitFirst = false }) {
   return { file: `.wheelhouse/feature/review/${argv[0]}.diff`, head: await head({ worktree }) };
 }
 
+// What asking for build commands says after the id. No grant is in force until the director answers, so a command run
+// before then is refused (in a background run, with no one there to allow it): the session stops instead (design 12.2).
+const BUILD_ASKED = 'Run none of these commands until the director answers. End your turn now: you are woken once they answer.';
+
 // What a push the host held for the director's click on a CI file says.
 const CARD_SENT = 'The branch was not pushed: it changes a CI file, so its card has gone to the director. Ask nothing and end your turn: a ci-push-ready wake comes once they click it, then run this command again.';
 const isPlainObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
@@ -1068,7 +1074,9 @@ export async function main(argv, {
     const helper = () => client ?? helperClient();
 
     if (command === 'ask') {
-      out(`${(await ask({ worktree, argv: rest, client: helper() })).id}\n`);
+      const { id } = await ask({ worktree, argv: rest, client: helper() });
+      const building = single(flagsOf(rest, ASK_FLAGS, 'ask'), 'kind') === 'build-command';
+      out(`${id}\n${building ? `${BUILD_ASKED}\n` : ''}`);
     } else if (command === 'stuck') {
       stuck({ worktree, argv: rest });
       out('Noted: the director will be told you are stuck. Carry on with what does not depend on the answer.\n');

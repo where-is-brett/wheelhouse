@@ -667,8 +667,9 @@ function checkPlain(kind, data) {
     if (data.joins !== undefined && (typeof data.joins !== 'string' || !questionIdOf(data.joins) || data.joins === data.id || data.level !== 3 || data.commands !== undefined)) {
       bad('joins a card only at level 3, by another question\'s id');
     }
-    // The foreman marks a question about work that could not start, so a wake that finds the start refused again raises no second one.
-    if (data.about !== undefined && data.about !== 'start') bad('is about something other than a start');
+    // The foreman marks a question about work that could not start, or a pull request that was not merged, so a wake that finds
+    // the same refusal again raises no second one.
+    if (data.about !== undefined && data.about !== 'start' && data.about !== 'merge') bad('is about something other than a start or a merge');
     // A question the foreman records again, changed, takes the place of the earlier one: it names the first id it was recorded under.
     if (data.replaces !== undefined) {
       if (typeof data.replaces !== 'string' || !mayReplace(data.id, data.replaces) || data.replaces === data.id) bad('replaces only a feature\'s own question of its own work, with one of the foreman\'s ids');

@@ -1288,6 +1288,12 @@ async function extraPlan(ctx, work, rest) {
   ctx.say(`Its plan is ${oneLine(q.plan, 120)} in ${work}'s worktree. ${free ? 'It may start without an approval.' : "It needs the director's approval to start."}`);
 }
 
+// What a foreman's question may be about, so a wake that finds the same refusal again raises no second card.
+const ABOUTS = ['start', 'merge'];
+
+// The foreman's unanswered question about `about` among `asked`, or undefined.
+const openAbout = (asked, about) => asked.find((q) => q.answer === null && q.question.data.about === about);
+
 const foremanNumber = (id, work) => {
   const named = questionIdOf(id);
   return named !== null && named.work === work && named.foreman ? named.n : null;
@@ -1303,7 +1309,7 @@ function askArguments(work, rest) {
     const level = needed(found, 'level');
     if (!/^[1-4]$/.test(level)) refuse('--level is a decision level from 1 to 4');
     const about = single(found, 'about');
-    if (about !== undefined && about !== 'start') refuse('--about is start, for a question about work that could not start');
+    if (about !== undefined && !ABOUTS.includes(about)) refuse('--about is start, for a question about work that could not start, or merge, for one about a pull request that was not merged');
     return { what, why, recommendation, level, about, options: optionsOf(found, recommendation) };
   } catch (error) {
     if (error instanceof ForemanError) refuse(`${error.message}. Type it on one line, like this: ${askExample(work)}`);
@@ -1326,9 +1332,9 @@ async function ask(ctx, work, rest) {
     ctx.say(`The director was asked this already: ${again.question.data.id}.`);
     return;
   }
-  // Each wake that finds a start refused again would raise a new card, worded afresh, so one question about the start stands
-  // until the director answers it. A question about anything else is raised as it comes.
-  const open = about === 'start' ? asked.find((q) => q.answer === null && q.question.data.about === 'start') : undefined;
+  // Each wake that finds a start or a merge refused again would raise a new card, worded afresh, so one question about the
+  // start, and one about the merge, stands until the director answers it. A question about anything else is raised as it comes.
+  const open = about === undefined ? undefined : openAbout(asked, about);
   if (open) {
     ctx.say(`The director was asked about ${work} already: ${open.question.data.id}. It waits for their answer.`);
     return;
@@ -1617,6 +1623,13 @@ async function merge(ctx, work, rest) {
   const closed = featureOf(views, work)?.step === 'closed';
   if (!closed) liveFeature(views, work);
   if (atTheHelm(ctx, work)) return;
+  // A refused merge is asked about once: each merge-ready wake tries again, and while the director's answer to the first
+  // question waits, a refusal says so rather than raise a second card worded afresh.
+  const refuseMerge = (words) => {
+    const asked = Object.values(views.questions ?? {}).filter((q) => isPlain(q?.question?.data) && foremanNumber(q.question.data.id, work) !== null);
+    const open = openAbout(asked, 'merge');
+    refuse(open ? `${words} The director was asked about it already: ${open.question.data.id}. Nothing to do until they answer.` : `${words} Ask the director, with --about merge; don't try again.`);
+  };
   const worktree = worktreeOf(ctx.project, views, work);
   const kept = readPrRecord(worktree);
   if (kept === null) refuse(closed ? `${work} is closed` : `${work} has no pull request kept in its pr.json`);
@@ -1680,7 +1693,7 @@ async function merge(ctx, work, rest) {
     await gateAsks(ctx, { work, pr, ask: 'ci-push', sha: ciPush.sha, branch: ciPush.branch, ...from }, `their push of ${ciPush.branch}, which changes a CI file`);
     return;
   }
-  if (updated?.ok !== true) refuse(`Pull request #${pr} for ${work} couldn't be brought up to date: ${refusal(updated)}. Ask the director; don't try again.`);
+  if (updated?.ok !== true) refuseMerge(`Pull request #${pr} for ${work} couldn't be brought up to date: ${refusal(updated)}.`);
   // A new head needs CI on that exact commit before the gate lets it merge (design section 12).
   if (updated.updated === true) {
     ctx.say(`Brought pull request #${pr} for ${work} up to date at ${short(updated.head)}; the merge waits for CI on that commit, and the next merge-ready wakes the Bosun.`);
@@ -1698,7 +1711,7 @@ async function merge(ctx, work, rest) {
     await gateAsks(ctx, { work, pr, ask: 'approval', sha: approval.commit }, 'their approval of that commit');
     return;
   }
-  if (merged?.ok !== true) refuse(`Pull request #${pr} for ${work} was not merged: ${refusal(merged)}. Ask the director; don't try again.`);
+  if (merged?.ok !== true) refuseMerge(`Pull request #${pr} for ${work} was not merged: ${refusal(merged)}.`);
   if (typeof merged.briefing === 'string' && merged.briefing !== '') await releaseMerged(ctx, pr, merged);
   const phase = await markMerged();
   ctx.say(`Merged pull request #${pr} for ${work} at ${short(merged.sha)}; its status reads ${phase}.${Array.isArray(merged.answeredNoChange) && merged.answeredNoChange.length > 0 ? ` The session marked the director's answer to ${merged.answeredNoChange.join(', ')} as needing no change.` : ''}`);

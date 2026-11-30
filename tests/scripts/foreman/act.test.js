@@ -1704,7 +1704,7 @@ test('merge brings the pull request up to date, then merges it, or waits for CI 
   const refused = fakeClient({ views });
   const r = await act(['merge', 'mine'], { client: refused.client });
   refusedInOneLine(r);
-  assert.match(r.err.trim(), /^Pull request #12 for mine couldn't be brought up to date: unknown request\. Ask the director; don't try again\.$/);
+  assert.match(r.err.trim(), /^Pull request #12 for mine couldn't be brought up to date: unknown request\. Ask the director, with --about merge; don't try again\.$/);
   assert.deepEqual(refused.calls.map(([name]) => name), ['prState', 'updateBranch']);
   assert.deepEqual(kept(), { pr: 12, plan: 'docs/plans/a.md' });
 
@@ -1720,7 +1720,7 @@ test('merge brings the pull request up to date, then merges it, or waits for CI 
   const gate = fakeClient({ views, answers: { updateBranch: current, merge: { ok: false, refused: 'no signed CLEAN review on the head commit' } } });
   const no = await act(['merge', 'mine'], { client: gate.client });
   refusedInOneLine(no);
-  assert.match(no.err.trim(), /^Pull request #12 for mine was not merged: no signed CLEAN review on the head commit\. Ask the director; don't try again\.$/);
+  assert.match(no.err.trim(), /^Pull request #12 for mine was not merged: no signed CLEAN review on the head commit\. Ask the director, with --about merge; don't try again\.$/);
   assert.equal(kept().merged, undefined);
 
   const ok = fakeClient({ views, answers: { updateBranch: current } });
@@ -2006,13 +2006,13 @@ test('a merge that waits only for the director\'s click records what it waits fo
   const mixed = fakeClient({ views, answers: { updateBranch: current, merge: more } });
   const asked = await act(['merge', 'mine'], { client: mixed.client });
   refusedInOneLine(asked);
-  assert.match(asked.err, /Ask the director; don't try again\.$/m);
+  assert.match(asked.err, /Ask the director, with --about merge; don't try again\.$/m);
   assert.deepEqual(mixed.writes, []);
   // One reason with no need named is put to the director too.
   const plain = fakeClient({ views, answers: { updateBranch: current, merge: { ok: false, refused: 'CI has not passed on bbbbbbb', reasons: ['CI has not passed on bbbbbbb'] } } });
   const told = await act(['merge', 'mine'], { client: plain.client });
   refusedInOneLine(told);
-  assert.match(told.err, /^Pull request #12 for mine was not merged: CI has not passed on bbbbbbb\. Ask the director; don't try again\.$/m);
+  assert.match(told.err, /^Pull request #12 for mine was not merged: CI has not passed on bbbbbbb\. Ask the director, with --about merge; don't try again\.$/m);
   // A need that names another commit than one in full is not waited on either.
   const odd = fakeClient({ views, answers: { updateBranch: current, merge: { ...approval, needs: { approval: { pr: 12, commit: 'b'.repeat(12) } } } } });
   refusedInOneLine(await act(['merge', 'mine'], { client: odd.client }));
@@ -2414,6 +2414,31 @@ test('a question about a refused start is asked once while it waits, however it 
   const other = await ask('Which colour should the button be?', false);
   assert.match(other.out, /Asked the director: q-add-export-1000002/);
   assert.equal(fake.writes.filter((w) => w.kind === 'question').length, 2);
+}));
+
+test('a question about a refused merge is asked once while it waits, however it is worded, and the merge refused again asks nothing more', () => withHome(async () => {
+  const checkout = await project();
+  const views = emptyViews();
+  views.work.mine = workView('mine');
+  const wt = worktree(checkout, 'mine', { pr: { pr: 12, plan: 'docs/plans/a.md' } });
+  views.features.mine = featureView('mine', { step: 'building', worktree: wt });
+  const fake = fakeClient({ views, answers: { updateBranch: { ok: true, updated: false, head: 'b'.repeat(40) }, merge: { ok: false, refused: 'what passed review is not what is on the pull request now' } } });
+  const ask = (what, recommend, about = true) => act(['ask', 'mine', '--what', what, '--why', 'It was built with something that has since changed.', '--option', 'Rebuild=act restart mine', '--option', 'Wait=waiting', '--recommend', recommend, '--level', '3', ...(about ? ['--about', 'merge'] : [])], { client: fake.client });
+
+  const refused = await act(['merge', 'mine'], { client: fake.client });
+  refusedInOneLine(refused);
+  assert.match(refused.err, /Ask the director, with --about merge; don't try again\./);
+  const first = await ask('Pull request #12 cannot go in yet. What should happen?', 'Rebuild');
+  assert.match(first.out, /Asked the director: q-mine-1000001/);
+  // The next merge-ready wake: the merge is refused again, and the open question is the one the director answers.
+  const again = await act(['merge', 'mine'], { client: fake.client });
+  refusedInOneLine(again);
+  assert.match(again.err, /The director was asked about it already: q-mine-1000001\. Nothing to do until they answer\.\n?$/);
+  const second = await ask('The change was built with an older Wheelhouse. Wait or rebuild?', 'Wait');
+  assert.match(second.out, /asked about mine already: q-mine-1000001/);
+  assert.equal(fake.writes.filter((w) => w.kind === 'question').length, 1, 'one question, one recommendation');
+  const other = await ask('Which colour should the button be?', 'Wait', false);
+  assert.match(other.out, /Asked the director: q-mine-1000002/);
 }));
 
 test('start of work approved by the by-hand card takes the fixed done lines, whatever the foreman gives', () => withHome(async () => {
