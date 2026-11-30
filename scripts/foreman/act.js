@@ -742,7 +742,7 @@ async function recordedText(ctx, work, worktree) {
 // prompt, built from the record (never from a wake file), and the set `start_session` options (scripts/foreman/desktop-start.js).
 async function offer(ctx, work, { views, found, text, worktree, resume = false }) {
   const given = single(found, 'foreman-session');
-  if (given !== undefined && !/^[A-Za-z0-9-]{8,64}$/.test(given)) refuse('--foreman-session is the foreman\'s own session id');
+  if (given !== undefined && !/^[A-Za-z0-9_-]{8,64}$/.test(given)) refuse('--foreman-session is the foreman\'s own session id');
   const start = builderStart({
     project: ctx.project, work, title: views.work[work]?.work?.data?.title, brief: text, findings: ctx.findings, foremanSessionId: given, worktree, resume,
   });
@@ -779,7 +779,7 @@ async function resumeOffer(ctx, work, rest) {
   await offer(ctx, work, { views, found, text, worktree, resume: true });
 }
 
-// The session id kept for the piece's wakes, or null.
+// The session id kept for the piece (its transcript id, as its own hook sees it), or null.
 function readSessionId(project, work) {
   try {
     const kept = JSON.parse(fs.readFileSync(sessionFile(project, work), 'utf8'));
@@ -804,7 +804,12 @@ async function missedResume(ctx, work, existing, resumed, stray) {
 // line of its first prompt): the piece is recorded as started there, its brief is written into it, and its session is kept so
 // a wake finds it.
 async function builderStarted(ctx, work, rest) {
-  flagsOf(rest, [], 'builder-started');
+  const found = flagsOf(rest, ['session'], 'builder-started');
+  // The `local_` id Desktop gave the session: a message is sent to it, where the transcript id the hook records finds no session.
+  // The session file keeps it as `localId`; its `sessionId` stays the transcript id, which every other reader of the file reads.
+  const local = single(found, 'session');
+  if (local !== undefined && !/^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(local)) refuse('--session is the local_ id Desktop gave the builder\'s session');
+  const sessionKept = (record) => ({ sessionId: record.sessionId, ...(local === undefined ? {} : { localId: local }) });
   const views = await ctx.views();
   if (!isPlain(views.work[work]?.work?.data)) refuse(`There is no work named ${work} in state`);
   const existing = featureOf(views, work);
@@ -816,7 +821,7 @@ async function builderStarted(ctx, work, rest) {
     const same = fresh && path.resolve(again.worktree) === path.resolve(existing.worktree);
     if (same) {
       fs.mkdirSync(path.dirname(sessionFile(ctx.project, work)), { recursive: true });
-      writeJsonFile(sessionFile(ctx.project, work), { sessionId: again.sessionId, worktree: existing.worktree, at: ctx.now().toISOString() });
+      writeJsonFile(sessionFile(ctx.project, work), { ...sessionKept(again), worktree: existing.worktree, at: ctx.now().toISOString() });
       dropResume(ctx.project, work);
       ctx.say(`${work} resumed in its own worktree, and its new session is kept.`);
       return;
@@ -852,7 +857,7 @@ async function builderStarted(ctx, work, rest) {
   if (hash !== pending.hash) refuse(`${work}'s kept brief doesn't match its hash, so nothing was recorded`);
   await ctx.write('feature', { work, step: 'started', worktree, branch: record.branch, session: record.sessionId, brief: hash });
   fs.mkdirSync(path.dirname(sessionFile(ctx.project, work)), { recursive: true });
-  writeJsonFile(sessionFile(ctx.project, work), { sessionId: record.sessionId, worktree, at: ctx.now().toISOString() });
+  writeJsonFile(sessionFile(ctx.project, work), { ...sessionKept(record), worktree, at: ctx.now().toISOString() });
   dropPending(ctx.project, work);
   ctx.say(`Recorded ${work} as started in ${worktree} on ${record.branch}, and wrote its brief there.`);
 }

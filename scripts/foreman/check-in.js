@@ -10,7 +10,7 @@ import { stateDir } from '../lib/paths.js';
 export const FOREMAN_SETUP_MS = 2 * 60 * 1000;
 export const FOREMAN_REFUSE_MS = 3 * 60 * 1000;
 export const FOREMAN_AWAY_MS = 3 * 60 * 1000;
-const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
+const SESSION_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
 // projects/<p>/watcher/foreman-check-in.json, beside the watcher's other files (stateDir is projects/<p>/state).
 export const checkInFile = (project) => path.join(path.dirname(stateDir(project)), 'watcher', 'foreman-check-in.json');
@@ -50,7 +50,7 @@ export function checkInAge(project, { now = () => new Date() } = {}) {
 // The foreman session checks in: `{ ok: true }`, or `{ ok: false, running: { sessionId, at } }` while another session's
 // check-in is under 3 minutes old. The same session checking in again is a heartbeat.
 export function checkIn(project, { sessionId, now = () => new Date() } = {}) {
-  if (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId)) return { ok: false, running: null, why: 'A session id is letters, digits and hyphens' };
+  if (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId)) return { ok: false, running: null, why: 'A session id is letters, digits, hyphens and underscores' };
   const found = readCheckIn(project);
   if (found !== null && found.sessionId !== sessionId && now().getTime() - found.at < FOREMAN_REFUSE_MS) {
     return { ok: false, running: { sessionId: found.sessionId, at: new Date(found.at).toISOString() } };

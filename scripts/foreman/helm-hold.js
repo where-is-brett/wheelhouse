@@ -12,7 +12,7 @@ import path from 'node:path';
 import { listBuilders } from './desktop-builders.js';
 
 export const WAKE_LEAD = 'Wheelhouse: read ';
-const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
+const SESSION_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const WAKES = /(^|[\\/])\.wheelhouse[\\/]feature[\\/]wakes$/;
 
 // Whether `prompt` is the foreman's wake message to the builder in `worktree`: one line, the lead, and a plain file in that
