@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import { builderStart, builderTitle, markerLine, MARKER_LEAD, markerOf } from '../../../scripts/foreman/desktop-start.js';
 import { BUILDER_PROMPT_LEAD } from '../../../scripts/foreman/prompt-lead.js';
 
-const NESTED = { cwdOnOffer: false, nesting: { how: 'parent_session' } };
-const FLAT = { cwdOnOffer: false, nesting: { how: null } };
+const NESTED = { cwdOnOffer: false, nesting: { automatic: false, how: 'parent_session' } };
+const FLAT = { cwdOnOffer: false, nesting: { automatic: false, how: null } };
+const AUTOMATIC = { cwdOnOffer: false, nesting: { automatic: true, how: null } };
 const F = 'ffffffff-1111-2222-3333-444444444444';
 
 test('the title carries the project only when nesting is not available', () => {
@@ -56,15 +57,27 @@ test('nest is the probe\'s option, given the foreman\'s own session id, and abse
   assert.equal('nest' in c, false);
 });
 
+test('automatic nesting gives the nested title and passes no nest', () => {
+  const s = builderStart({ project: 'o__p', work: 'w', title: 'T', brief: 'b', findings: AUTOMATIC, foremanSessionId: F });
+  assert.equal(s.title, 'Wheelhouse · T');
+  assert.equal('nest' in s, false);
+});
+
+test('a start\'s prompt opens with the folder check, and passes no wake_when_done', () => {
+  const s = builderStart({ project: 'o__p', work: 'w', title: 'T', brief: 'b', findings: FLAT });
+  assert.match(s.prompt.split('\n')[0], /First check that your working folder is a linked worktree of the project, not its main checkout: if it isn't, change nothing and end your turn saying only that/);
+  assert.equal('wakeWhenDone' in s, false);
+});
+
 test('cwd is given only when the probe showed an offer accepts it, and is the worktree Wheelhouse made', () => {
   assert.equal('cwd' in builderStart({ project: 'o__p', work: 'w', title: 'T', brief: 'b', findings: FLAT, worktree: '/x/y' }), false);
   const s = builderStart({ project: 'o__p', work: 'w', title: 'T', brief: 'b', findings: { cwdOnOffer: true, nesting: { how: null } }, worktree: '/x/y' });
   assert.equal(s.cwd, '/x/y');
 });
 
-test('the start always asks for an offer, fresh context, Auto and wake_when_done', () => {
+test('the start always asks for an offer, fresh context and Auto', () => {
   const s = builderStart({ project: 'o__p', work: 'w', title: 'T', brief: 'b', findings: FLAT });
-  assert.deepEqual({ initiation: s.initiation, fresh: s.freshContext, mode: s.permissionMode, wake: s.wakeWhenDone, worktree: s.worktree }, { initiation: 'offer', fresh: true, mode: 'auto', wake: true, worktree: true });
+  assert.deepEqual({ initiation: s.initiation, fresh: s.freshContext, mode: s.permissionMode, worktree: s.worktree }, { initiation: 'offer', fresh: true, mode: 'auto', worktree: true });
 });
 
 test('a project or work that is not a slug-shaped name is refused', () => {

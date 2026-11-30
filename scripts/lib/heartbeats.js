@@ -26,7 +26,7 @@ function readJson(file) {
 
 // A name the card may show: the foreman, or a work id as the watcher writes one.
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
+const SESSION_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const shown = (w) => typeof w === 'string' && (w === 'foreman' || NAME.test(w));
 
 // Records the builders the watcher ended for the All stop set at `stop` (its `at`): `{ at, stop, stopped: [work] }`. A

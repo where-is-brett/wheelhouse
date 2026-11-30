@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { stateDir } from '../lib/paths.js';
 
-const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
+const SESSION_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const WORK = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 

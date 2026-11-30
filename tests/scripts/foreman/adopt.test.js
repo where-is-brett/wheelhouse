@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { adoptBuilder } from '../../../scripts/foreman/adopt.js';
-import { readBuilder } from '../../../scripts/foreman/desktop-builders.js';
+import { readBuilder, recordBuilder } from '../../../scripts/foreman/desktop-builders.js';
 import { builderStart } from '../../../scripts/foreman/desktop-start.js';
 import { desktopFindings } from '../../../scripts/foreman/desktop-findings.js';
 import { withHome } from '../../helpers/homes.js';
@@ -69,4 +69,11 @@ test('the prompt hook records the worktree on a builder\'s first prompt only, an
   assert.equal(readBuilder(P, 'alpha'), null, 'no lead');
   await decide({ session_id: S, cwd: tree, prompt: prompt() });
   assert.equal(readBuilder(P, 'alpha').sessionId, S);
+}));
+
+test('a builder record keeps a session id with an underscore', () => withHome(async () => {
+  await project();
+  const local = 'local_bbbbbbbb-1111-2222-3333-444444444444';
+  assert.equal(recordBuilder(P, 'alpha', { sessionId: local, worktree: path.resolve('/x'), branch: 'claude/alpha' }), true);
+  assert.equal(readBuilder(P, 'alpha').sessionId, local);
 }));

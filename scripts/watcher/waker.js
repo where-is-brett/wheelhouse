@@ -256,6 +256,9 @@ export const FAILURES_REPORTED = 3;
 export const WAKE_SENDS = 3;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// Claude Desktop's own id for a session it started, which a message to the session is sent to: `local_` and a UUID. A Desktop
+// builder's session file keeps it as `localId`, beside its transcript id as `sessionId`.
+const DESKTOP_SESSION = /^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // A session id a run named itself: a plain word, as a `--resume=` argument takes it.
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 // A feature whose first run hasn't named its session yet.
@@ -1862,6 +1865,15 @@ export function makeWaker({
     return typeof kept.sessionId === 'string' && UUID.test(kept.sessionId) ? kept.sessionId : null;
   };
 
+  // The id a Desktop wake for the feature in this worktree is sent to: the `local_` id Desktop gave its session when one is
+  // kept, else the session kept for it, as keptSession gives it.
+  const desktopSession = (work, worktree) => {
+    const kept = keptSession(work, worktree);
+    if (typeof kept !== 'string') return kept;
+    const local = readJson(sessionFile(project, work))?.localId;
+    return typeof local === 'string' && DESKTOP_SESSION.test(local) ? local : kept;
+  };
+
   // Keeps the session id a feature's first run gave, for its wakes; a first run that gave none leaves no session
   // to wake, so its record is removed and the foreman's next start begins it again (ruling P8-3).
   const keepStartedId = (work, id) => {
@@ -2066,7 +2078,7 @@ export function makeWaker({
         settle(waiting.map((e) => e.id), 'done'); // the feature has closed or gone
         return;
       }
-      const kept = keptSession(work, cwd);
+      const kept = desktopSession(work, cwd);
       if (typeof kept === 'string') sessionId = kept;
       if (await controlHeld(work, cwd, waiting.map((e) => e.id))) return;
     }
@@ -2344,7 +2356,7 @@ export function makeWaker({
         if (stopped()) throw new Error('All stop is on: no session is started');
         if (shape === 2) return { skipped: true };
         const kept = readJson(sessionFile(project, work));
-        const sessionId = typeof kept?.sessionId === 'string' && kept.sessionId !== '' ? kept.sessionId : null;
+        let sessionId = typeof kept?.sessionId === 'string' && kept.sessionId !== '' ? kept.sessionId : null;
         if (sessionId === null) throw new Error(`The ${work} session has no session id kept`);
         if (helmHeld(project, work)) throw new Error(`${work} is with the director at the helm. It waits until they hand it back.`);
         const worktree = kept.worktree;
@@ -2353,6 +2365,7 @@ export function makeWaker({
         if (route.effective === null) throw new Error(route.fault);
         if (route.effective === 'desktop') {
           if (typeof sessionId === 'string' && !UUID.test(sessionId) && !RUN_ID.test(sessionId)) throw new Error(`The ${work} session has no session id kept`);
+          if (typeof kept.localId === 'string' && DESKTOP_SESSION.test(kept.localId)) sessionId = kept.localId;
           if (await controlHeld(work, worktree, [])) throw new Error("the files in its folder that steer agents are new or changed, or can't be checked, so its session waits for the director's card");
           (await import('./desktop-queue.js')).queueWake(project, { kind: 'feature-wake', work, file: writeWake(project, { to: 'feature', work, events: [], digest: [], dropped: 0 }, { now }), sessionId, now });
           return { queued: true, sessionId };
