@@ -124,7 +124,7 @@ import { HOOK_CLICKS_LIVE } from '../agents/translators.js';
 import { CHAT_PROOFS, CONFIRMED_STEPS, HOOK_CLICK_MS, HOOK_SHOWN_MAX, hashRefusal } from '../agents/chat-clicks.js';
 import { earned, signsOn, askedUpdateCard, keepAfterClick } from '../hooks/prompt-record.js';
 import { composeCard, questionProblem } from '../cards/compose.js';
-import { LIFT_STOP_CARD } from '../frontdesk/cli.js';
+import { LIFT_STOP_CARD, cardWords, liftStopCard } from '../frontdesk/cli.js';
 import { matchGlob } from '../gate/glob.js';
 import { answerLine, SEAT_SESSION, setLineOf, replyCode, replyCodeLine } from '../state/card-lines.js';
 import { BUILDER_LAUNCH_KEY, checkSetting, definitionOf } from '../settings/catalogue.js';
@@ -2631,15 +2631,29 @@ export async function startHelper({
       return i === grows && got.startsWith(`${line} `) && STOPPED_WORDS.test(got.slice(line.length + 1));
     });
   }
+  // The Lift STOP card as `cards` gives it to the chat, in the project's plain words (its glossary over the starter's, the
+  // explanations setting, and the titles and names kept as written), and as written, which `cards` gives when the plain words
+  // won't make a card.
+  function liftStopCards(project, views) {
+    const written = composeCard(LIFT_STOP_CARD).card;
+    let plain = null;
+    try {
+      plain = liftStopCard(cardWords({ views, own: readProfileViews()?.settings, now: now(), names: namesOf(project) })).card;
+    } catch {
+      plain = null;
+    }
+    return plain === null || plain.question === written.question ? [written] : [plain, written];
+  }
   // The card these words and options are: a card waiting in the state (one only), or the Lift STOP card while STOP is on.
   // `{ card, data }`, `{ card }` naming none, or a refusal. `exact`: by the card's words as they are (/cards/earnable, which the
   // prompt record asks with the words the picker showed).
   function hookCardFor(project, { message, options }, { exact = false } = {}) {
+    const views = buildViews(listEvents(stateDir(project), { report: () => {} }), ownKeyOnly(), { now });
     if (stopped()) {
-      const lift = composeCard(LIFT_STOP_CARD).card;
-      if (sameOptions(lift.options, options) && asAsked(lift, message, { grows: 1, exact })) return { card: LIFT_STOP_NAME, data: lift };
+      const lift = liftStopCards(project, views).find((c) => sameOptions(c.options, options) && asAsked(c, message, { grows: 1, exact }));
+      if (lift !== undefined) return { card: LIFT_STOP_NAME, data: lift };
     }
-    const waiting = buildViews(listEvents(stateDir(project), { report: () => {} }), ownKeyOnly(), { now }).waiting ?? [];
+    const waiting = views.waiting ?? [];
     const found = waiting.filter((w) => sameOptions(w.data?.options, options) && asAsked(w.data, message, { exact }));
     if (found.length === 0) return { refused: 'no card waiting reads like that, so nothing was recorded for it' };
     if (found.length > 1) return { refused: 'more than one waiting card reads like that, so none can be named' };

@@ -194,8 +194,9 @@ const COMMANDS = ['cards', 'pull-cards', 'card', 'again', 'why', 'suggest', 'dro
 export { MEANWHILE, CHECKS_UNSAID } from '../cards/compose.js';
 // The Lift STOP card, which `cards` puts first under STOP. It is composed on each visit and never
 // recorded as a card, since under STOP the helper writes nothing; the click on it is signed by the
-// prompt record from its set line, and only while STOP is on (ruling F25). The helper composes the same card to
-// check a click a hook that only reads saw on it (scripts/host/helper.js, /cards/hook-click).
+// prompt record from its set line, and only while STOP is on (ruling F25). The helper composes the same card, as written and
+// in the project's plain words (liftStopCard), to check a click a hook that only reads saw on it (scripts/host/helper.js,
+// /cards/hook-click).
 export const LIFT_STOP_CARD = Object.freeze({
   kind: 'lift-stop',
   level: 3,
@@ -209,15 +210,22 @@ export const LIFT_STOP_CARD = Object.freeze({
   because: 'All stop is the safe side: lift it once you are sure what was in progress can carry on',
   meanwhile: 'Everything stays halted; reading and reporting carry on.',
 });
-// The Lift STOP card with the "All stopped" lines of builders and settings design 12A.6 added to what it says: what was stopped
+// The "All stopped" lines of builders and settings design 12A.6 that the Lift STOP card adds to what it says: what was stopped
 // and what still runs, as the helper read them from the processes' own heartbeats (this command can't read the Wheelhouse home).
-// Without them it is the card as it was.
-async function liftCardFor(allStopped) {
+// None when the helper gave none.
+async function allStoppedLines(allStopped) {
   const ok = isPlain(allStopped) && Array.isArray(allStopped.stopped) && Array.isArray(allStopped.running);
-  if (!ok) return LIFT_STOP_CARD;
+  if (!ok) return [];
   const { allStoppedWords } = await import('../lib/heartbeats.js');
-  const lines = allStoppedWords(allStopped).split('\n').slice(0, 2);
-  return { ...LIFT_STOP_CARD, what: `${LIFT_STOP_CARD.what} ${lines.join(' ')}` };
+  return allStoppedWords(allStopped).split('\n').slice(0, 2);
+}
+// The Lift STOP card as `cards` gives it: in the plain words `words` give (cardWords), with the `stopped` lines added to what it
+// says, kept as written since they name processes. The helper composes it the same way, without them, to find a click on the
+// card the chat was given (scripts/host/helper.js, hookCardFor): as they stay as written, the rest of the card reads the same
+// with them or without.
+export function liftStopCard(words, stopped = []) {
+  const input = stopped.length === 0 ? LIFT_STOP_CARD : { ...LIFT_STOP_CARD, what: `${LIFT_STOP_CARD.what} ${stopped.join(' ')}` };
+  return composePlain(input, { ...words, protect: [...words.protect, ...stopped] });
 }
 const INPUT_BYTES = 1024 * 1024;
 const BREAK = /[\r\n\v\f\u0085\u2028\u2029]/;
@@ -360,8 +368,11 @@ const TERMS = '\n\nTerms: ';
 // and what stays as written: the settings' names, the titles of the work and the `names` the project goes by
 // (namesIn). A profile that can't be read gives the defaults.
 async function wordsOf(client, cwd, views, now, names = []) {
-  const own = await ownSettings(client, cwd);
-  const settings = effectiveSettings({ project: isPlain(views.settings) ? views.settings : {}, profile: own, now });
+  return cardWords({ views, own: await ownSettings(client, cwd), now, names });
+}
+// The same words from the views, the director's own settings view (`own`) and the names, for the helper, which reads them itself.
+export function cardWords({ views, own, now, names = [] }) {
+  const settings = effectiveSettings({ project: isPlain(views.settings) ? views.settings : {}, profile: isPlain(own) ? own : {}, now });
   const titles = Object.values(isPlain(views.work) ? views.work : {}).map((w) => flat(w?.work?.data?.title)).filter((t) => typeof t === 'string' && t !== '');
   return { glossary: glossaryOf(views.glossary), explanations: settings.explanations?.value, protect: [...LABELS, ...titles], names };
 }
@@ -659,7 +670,7 @@ export async function cards({ client, cwd, now, onAsked, session }) {
   // `panel`: whether a live panel is beside the session, as the helper says; no picker call is allowed then, so no `shown` record can arrive.
   let { views, stop, names, paneLive: panel, allStopped } = await viewsOf(client, cwd, { session });
   const words = await wordsOf(client, cwd, views, now, names);
-  const lift = stop ? composePlain(await liftCardFor(allStopped), words).question : null;
+  const lift = stop ? liftStopCard(words, await allStoppedLines(allStopped)).question : null;
   const at = typeof now === 'function' ? now() : new Date(now ?? Date.now());
   let made = await questionCards({ client, cwd, views, words, stop, problems });
   let again = new Set();

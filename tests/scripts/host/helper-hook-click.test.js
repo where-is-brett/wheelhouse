@@ -20,7 +20,10 @@ import { makeBareRemote, LOCAL_PATHS } from '../../helpers/git-fixture.js';
 import { as, shortHome, testAddress } from '../../helpers/homes.js';
 import { HOOK_CLICK_MS, CONFIRMED_STEPS } from '../../../scripts/agents/chat-clicks.js';
 import { composeCard } from '../../../scripts/cards/compose.js';
-import { LIFT_STOP_CARD } from '../../../scripts/frontdesk/cli.js';
+import { LIFT_STOP_CARD, cardWords, liftStopCard } from '../../../scripts/frontdesk/cli.js';
+import { buildViews } from '../../../scripts/state/views.js';
+import { namesOf } from '../../../scripts/lib/projects.js';
+import { stopState } from '../../../scripts/lib/stop.js';
 import { chatCopy } from '../../../scripts/state/card-lines.js';
 import { allStoppedWords } from '../../../scripts/lib/heartbeats.js';
 import { CARD } from '../desk/fixture.js';
@@ -330,4 +333,52 @@ test('under STOP the Lift STOP card\'s what line carries more words only as card
     assert.equal(shown.ok, true, `${more}: ${shown.refused}`);
     assert.equal(shown.card, 'lift-stop');
   }
+}));
+
+// The Lift STOP card as `cards` gives the chat: in the project's plain words, with `stopped` lines added to its what line.
+const plainLift = (stopped = []) => liftStopCard(cardWords({ views: buildViews(listEvents(stateDir(P), { report: () => {} })), own: {}, now: now(), names: namesOf(P) }), stopped).card;
+const stoppedLines = allStoppedWords({ stopped: ['builder a', 'watcher'], running: [{ name: 'the helper', why: 'it keeps the records. It merges.' }] }).split('\n').slice(0, 2);
+
+for (const [name, glossary] of [
+  ['the starter glossary', null],
+  ['the project\'s own glossary', { term: 'agent', plain: 'an AI helper that does the work', phrase: 'AI helper', plural: 'AI helpers' }],
+]) {
+  test(`under STOP a click on the Lift STOP card in plain words, with ${name}, lifts All stop`, inProject(async (client) => {
+    if (glossary !== null) keep(makeEvent({ kind: 'glossary', data: glossary, now }));
+    setStop({ by: 'prompt', now });
+    clock += 1000; // a click lifts All stop only on a card shown after it began
+    const lift = plainLift();
+    assert.notEqual(lift.question, composeCard(LIFT_STOP_CARD).card.question, 'the plain words differ from the card as written');
+    if (glossary !== null) assert.match(lift.question, /every AI helper has halted/);
+    for (const message of [chatCopy(lift.question), withoutTail(lift.question, 3), withoutTail(plainLift(stoppedLines).question, 3)]) {
+      const shown = await client.cards.hookShown(ask({ message, options: lift.options }));
+      assert.equal(shown.ok, true, `${JSON.stringify(message)}: ${shown.refused}`);
+      assert.equal(shown.card, 'lift-stop');
+    }
+    const message = chatCopy(plainLift(stoppedLines).question);
+    const got = await client.cards.hookClick(ask({ message, options: lift.options, label: 'Lift All stop' }));
+    assert.equal(got.ok, true, got.refused);
+    assert.equal(got.card, 'lift-stop');
+    assert.equal(got.lifted, true);
+    assert.equal(stopState().on, false, 'All stop is lifted');
+  }));
+}
+
+test('under STOP an altered Lift STOP card in plain words is refused', inProject(async (client) => {
+  keep(makeEvent({ kind: 'glossary', data: { term: 'agent', plain: 'an AI helper that does the work', phrase: 'AI helper', plural: 'AI helpers' }, now }));
+  setStop({ by: 'prompt', now });
+  const lift = plainLift();
+  const body = lines(withoutTail(lift.question, 3));
+  const altered = (i, words) => body.map((l, j) => (j === i ? words : l)).join('\n');
+  for (const message of [
+    altered(1, body[1].replace('AI helper', 'agent')),
+    altered(1, `${body[1]} Lift All stop also merges every open pull request.`),
+    altered(3, `${body[3]} Lifting it also merges everything.`),
+    altered(3, body[3].replace('the big red button', 'a small switch')),
+    `${body.join('\n')}\nLifting it also merges everything.`,
+  ]) {
+    assert.equal((await client.cards.hookShown(ask({ message, options: lift.options }))).ok, false, message);
+    assert.equal((await client.cards.hookClick(ask({ message, options: lift.options, label: 'Lift All stop' }))).ok, false, message);
+  }
+  assert.equal(stopState().on, true, 'All stop stays on');
 }));
