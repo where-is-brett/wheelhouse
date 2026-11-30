@@ -109,7 +109,7 @@ import { resumesOf, runLive, settlingResume, sleepWatch } from '../engine/recove
 import { pathsSoFar } from '../lib/branch-paths.js';
 import { dispatchRun, MERGE_WORK } from '../engine/dispatch-run.js';
 import { PARKED_SEND_BACK_SAYS } from '../engine/words.js';
-import { SEND_BACK, NOT_NOW } from '../lib/calm-words.js';
+import { SEND_BACK, NOT_NOW, TO_KNOW_MORE, TO_CHANGE_IT } from '../lib/calm-words.js';
 import { FIX_LANE, openRedMain, redMainIncident } from '../engine/fix-main.js';
 import { endedBy } from '../foreman/queue.js';
 import { packTreeDigest } from '../engine/pack-build.js';
@@ -126,7 +126,7 @@ import { earned, signsOn, askedUpdateCard, keepAfterClick } from '../hooks/promp
 import { composeCard, questionProblem } from '../cards/compose.js';
 import { LIFT_STOP_CARD } from '../frontdesk/cli.js';
 import { matchGlob } from '../gate/glob.js';
-import { answerLine, SEAT_SESSION } from '../state/card-lines.js';
+import { answerLine, SEAT_SESSION, setLineOf, replyCode, replyCodeLine } from '../state/card-lines.js';
 import { BUILDER_LAUNCH_KEY, checkSetting, definitionOf } from '../settings/catalogue.js';
 import { checkLaunch } from '../lib/launch-words.js';
 import { READY_LEVELS, PREMIUM_LEVEL, barFailures, readiness, samePins } from '../routing/column-ready.js';
@@ -2594,15 +2594,41 @@ export async function startHelper({
     if (typeof message !== 'string' || message === '' || message.length > HOOK_CARD_CHARS) refuse('the card\'s words must be text');
     if (!Array.isArray(options) || options.length === 0 || options.length > HOOK_OPTIONS_MAX || options.some((o) => typeof o !== 'string' || o === '' || o.length > CHAT_TEXT_CHARS)) refuse('the card\'s options must be a list of words');
   }
+  // Whether `message` is the card `question` as a chat may ask it. The front desk prints a card's chat copy (without its set
+  // line and reply code), and a chat may leave out more of the lines every card closes with: "To know more, just ask." (or
+  // "To change it, …"), the set line and its reply code, and a plain line's closing Terms sentence. Nothing else may differ:
+  // every other line is the card's own, in its order, none added and none left out, so a made-up card or one with a word
+  // changed reads as no card. `grows` names a line that may carry more words after the card's own (the Lift STOP card's
+  // what line, which `cards` extends with what was stopped).
+  const TERMS = / Terms: .*$/;
+  function asAsked(question, message, grows) {
+    if (typeof question !== 'string') return false;
+    if (question === message) return true;
+    const lines = question.split('\n');
+    const set = setLineOf(question);
+    const closing = new Set([TO_KNOW_MORE, TO_CHANGE_IT, ...(set === null ? [] : [set, replyCodeLine(replyCode(set))])]);
+    let end = lines.length;
+    while (end > 0 && closing.has(lines[end - 1])) end -= 1;
+    const body = lines.slice(0, end);
+    const asked = message.replace(/\r\n/g, '\n').split('\n');
+    while (asked.length > 0 && (closing.has(asked.at(-1)) || asked.at(-1).trim() === '')) asked.pop();
+    if (asked.length !== body.length) return false;
+    return body.every((line, i) => {
+      const got = asked[i];
+      const bare = line.replace(TERMS, '');
+      if (got === line || (bare !== line && got === bare)) return true;
+      return i === grows && got.startsWith(`${line} `) && !got.includes('\n');
+    });
+  }
   // The card these words and options are: a card waiting in the state (one only), or the Lift STOP card while STOP is on.
   // `{ card, data }`, `{ card }` naming none, or a refusal.
   function hookCardFor(project, { message, options }) {
     if (stopped()) {
       const lift = composeCard(LIFT_STOP_CARD).card;
-      if (lift.question === message && sameOptions(lift.options, options)) return { card: LIFT_STOP_NAME, data: lift };
+      if (sameOptions(lift.options, options) && asAsked(lift.question, message, 1)) return { card: LIFT_STOP_NAME, data: lift };
     }
     const waiting = buildViews(listEvents(stateDir(project), { report: () => {} }), ownKeyOnly(), { now }).waiting ?? [];
-    const found = waiting.filter((w) => w.data?.question === message && sameOptions(w.data?.options, options));
+    const found = waiting.filter((w) => sameOptions(w.data?.options, options) && asAsked(w.data?.question, message));
     if (found.length === 0) return { refused: 'no card waiting reads like that, so nothing was recorded for it' };
     if (found.length > 1) return { refused: 'more than one waiting card reads like that, so none can be named' };
     return { card: found[0].id, data: found[0].data };

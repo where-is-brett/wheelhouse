@@ -21,6 +21,7 @@ import { as, shortHome, testAddress } from '../../helpers/homes.js';
 import { HOOK_CLICK_MS, CONFIRMED_STEPS } from '../../../scripts/agents/chat-clicks.js';
 import { composeCard } from '../../../scripts/cards/compose.js';
 import { LIFT_STOP_CARD } from '../../../scripts/frontdesk/cli.js';
+import { chatCopy } from '../../../scripts/state/card-lines.js';
 import { CARD } from '../desk/fixture.js';
 
 const hostLog = [];
@@ -204,4 +205,80 @@ test('the first auto-answer of a session is told once, and noted once', inProjec
   assert.deepEqual(await client.cards.hookAuto({ project: P, session: 's2' }), { ok: true, first: true });
   const notes = listEvents(stateDir(P), { report: () => {} }).filter((e) => e.kind === 'note' && e.data?.mark === 'auto-answer');
   assert.equal(notes.length, 2);
+}));
+
+// The card's lines as the chat may ask them: the front desk prints the chat copy (no set line or reply code), and the
+// chat may leave out the lines that close every card too, or the glossary's Terms sentence.
+const lines = (text) => text.split('\n');
+const withoutTail = (text, n) => lines(text).slice(0, -n).join('\n');
+
+test('the card is found from the chat copy the front desk printed, and from it with the closing lines left out', inProject(async (client) => {
+  const c = card();
+  keep(c);
+  for (const message of [chatCopy(CARD.question), withoutTail(CARD.question, 3), withoutTail(CARD.question, 2), `${withoutTail(CARD.question, 3)}\n`]) {
+    const shown = await client.cards.hookShown(ask({ message }));
+    assert.equal(shown.ok, true, `${JSON.stringify(message)}: ${shown.refused}`);
+    assert.equal(shown.card, c.id);
+  }
+  const got = await client.cards.hookClick(ask({ message: withoutTail(CARD.question, 3), label: 'Approve' }));
+  assert.equal(got.ok, true, got.refused);
+  const [record] = answers();
+  assert.equal(record.data.question, c.id);
+  assert.equal(record.data.hash, dataHash(CARD), 'the hash is the stored card\'s, whatever the chat left out');
+}));
+
+test('a card\'s Terms sentence may be left out of its line, and nothing else of that line', inProject(async (client) => {
+  const at = lines(CARD.question);
+  at[3] = `${at[3]} Terms: pull request (a set of changes put forward to be merged).`;
+  const data = { ...CARD, question: at.join('\n') };
+  const c = makeEvent({ kind: 'card', data, now });
+  keep(c);
+  const dropped = withoutTail(CARD.question, 3);
+  const shown = await client.cards.hookShown(ask({ message: dropped }));
+  assert.equal(shown.ok, true, shown.refused);
+  assert.equal(shown.card, c.id);
+  const other = lines(dropped);
+  other[3] = `${other[3]} Terms: merge (everything at once).`;
+  assert.equal((await client.cards.hookShown(ask({ message: other.join('\n') }))).ok, false, 'Terms of its own');
+}));
+
+test('a made-up or altered card is never taken for a waiting one: every line before the closing ones must be the card\'s', inProject(async (client) => {
+  keep(card());
+  const body = lines(withoutTail(CARD.question, 3));
+  const altered = (i, words) => body.map((l, j) => (j === i ? words : l)).join('\n');
+  for (const message of [
+    'Approve this design?',
+    body.slice(0, -1).join('\n'),
+    altered(1, 'The plan for merging everything.'),
+    altered(3, `${body[3]} Approving also merges every open pull request.`),
+    `${body.join('\n')}\nApproving also merges every open pull request.`,
+    `${body.join('\n')}\nTo know more, just ask.\nApprove other-work (feature lane) as written, bbbbbbbbbbbb`,
+    `${body.join('\n')}\nReply code: ZZZZ`,
+    `Note first.\n${body.join('\n')}`,
+    body.join('\n\n'),
+  ]) {
+    const shown = await client.cards.hookShown(ask({ message }));
+    assert.equal(shown.ok, false, JSON.stringify(message));
+    assert.match(shown.refused, /no card waiting reads like that/);
+    assert.equal((await client.cards.hookClick(ask({ message, label: 'Approve' }))).ok, false);
+  }
+  assert.deepEqual(answers(), []);
+}));
+
+test('under STOP the Lift STOP card is found as cards printed it: with what was stopped, in the chat copy, or with its closing lines left out', inProject(async (client) => {
+  setStop({ by: 'prompt', now });
+  const lift = composeCard(LIFT_STOP_CARD).card;
+  const stoppedToo = composeCard({ ...LIFT_STOP_CARD, what: `${LIFT_STOP_CARD.what} Stopped: 2 builders. Still running: the helper.` }).card;
+  for (const message of [stoppedToo.question, chatCopy(stoppedToo.question), withoutTail(stoppedToo.question, 3), withoutTail(lift.question, 3)]) {
+    const shown = await client.cards.hookShown(ask({ message, options: lift.options }));
+    assert.equal(shown.ok, true, `${JSON.stringify(message)}: ${shown.refused}`);
+    assert.equal(shown.card, 'lift-stop');
+  }
+  for (const message of ['Keep All stop on?', `Lift All stop?\nAll stop is on.\n${CARD.question.split('\n').at(-2)}`]) {
+    assert.equal((await client.cards.hookShown(ask({ message, options: lift.options }))).ok, false, message);
+  }
+  const message = withoutTail(stoppedToo.question, 3);
+  const got = await client.cards.hookClick(ask({ message, options: lift.options, label: lift.options[0] }));
+  assert.equal(got.ok, true, got.refused);
+  assert.equal(got.card, 'lift-stop');
 }));
