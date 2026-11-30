@@ -134,3 +134,10 @@ test('a claim left more than 10 minutes by a taker that never finished goes back
   const later = claimWakes(P, { now: at(60 * 11) });
   assert.deepEqual(later.map((w) => w.work), ['alpha']);
 }));
+
+test('a wake may name a Desktop local_ session', () => withHome(async () => {
+  await project();
+  const sessionId = 'local_0f0e0d0c-aaaa-bbbb-cccc-111122223333';
+  queueWake(P, { kind: 'feature-wake', work: 'alpha', file: bundle('alpha'), sessionId, now: at(0) });
+  assert.equal(takeWakes(P)[0].sessionId, sessionId);
+}));

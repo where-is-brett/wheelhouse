@@ -14,7 +14,7 @@ import { stateDir } from '../lib/paths.js';
 const watcherDir = (project) => path.join(path.dirname(stateDir(project)), 'watcher');
 
 export const KINDS = Object.freeze(['foreman', 'feature-start', 'feature-wake']);
-const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
+const SESSION_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const FILE = /^wake-(\d{13})-[0-9a-f]{12}\.json$/;
 
 export const queueDir = (project) => path.join(watcherDir(project), 'desktop-queue');
@@ -66,7 +66,7 @@ export function queueWake(project, { kind, work, file, sessionId, now = () => ne
     throw new Error(kind === 'foreman' ? 'A foreman wake names no piece' : 'A work id is lower-case letters, digits and hyphens');
   }
   if (typeof file !== 'string' || !plainInside(bundleDir(project), file)) throw new Error("A queued wake's file must be in the watcher's wakes folder");
-  if (sessionId !== undefined && !(typeof sessionId === 'string' && SESSION_ID.test(sessionId))) throw new Error('A session id is letters, digits and hyphens');
+  if (sessionId !== undefined && !(typeof sessionId === 'string' && SESSION_ID.test(sessionId))) throw new Error('A session id is letters, digits, hyphens and underscores');
   const dir = queueDir(project);
   fs.mkdirSync(dir, { recursive: true });
   const at = now();

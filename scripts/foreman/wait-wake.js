@@ -25,7 +25,7 @@ import { listBuilders, markEnded } from './desktop-builders.js';
 export const HEARTBEAT_MS = 60 * 1000;
 export const WAIT_MAX_MS = 50 * 60 * 1000;
 const POLL_MS = 2000;
-const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
+const SESSION_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const PROJECT = /^[A-Za-z0-9._-]{1,100}$/;
 const WORK = /^[a-z0-9][a-z0-9-]{0,39}$/;
 

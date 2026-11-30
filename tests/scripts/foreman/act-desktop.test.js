@@ -19,7 +19,8 @@ const now = () => new Date(T0);
 const S = 'bbbbbbbb-1111-2222-3333-444444444444';
 const F = 'ffffffff-1111-2222-3333-444444444444';
 const START = ['start', 'add-export', '--goal', 'Export the report as CSV', '--done', 'A CSV file downloads', '--appetite-sessions', '1', '--appetite-tokens', '200000'];
-const NO_CWD = { cwdOnOffer: false, nesting: { how: null } };
+const NO_CWD = { cwdOnOffer: false, nesting: { automatic: false, how: null } };
+const LOCAL = 'local_aaaaaaaa-1111-2222-3333-444444444444';
 
 async function act(argv, deps) {
   const said = { out: '', err: '' };
@@ -50,7 +51,9 @@ test('on desktop with no cwd on an offer, start makes no worktree and no record,
   assert.ok(lines[0].startsWith(BUILDER_PROMPT_LEAD));
   assert.equal(lines[1], markerLine(P, 'add-export'));
   assert.match(offer.prompt, /Export the report as CSV/);
-  assert.deepEqual({ i: offer.initiation, f: offer.freshContext, m: offer.permissionMode, w: offer.wakeWhenDone, wt: offer.worktree }, { i: 'offer', f: true, m: 'auto', w: true, wt: true });
+  assert.deepEqual({ i: offer.initiation, f: offer.freshContext, m: offer.permissionMode, wt: offer.worktree }, { i: 'offer', f: true, m: 'auto', wt: true });
+  assert.equal('wakeWhenDone' in offer, false);
+  assert.match(lines[0], /First check that your working folder is a linked worktree/);
   assert.equal('nest' in offer, false);
   assert.equal('cwd' in offer, false);
   assert.deepEqual(fake.writes, [], 'no feature record until the builder has adopted its worktree');
@@ -119,6 +122,28 @@ test('builder-started records the piece from what the builder adopted, writes th
   assert.equal(fake.writes.length, 1);
 }));
 
+test('builder-started --session keeps the local_ id Desktop gave for wakes, and the transcript id beside it', () => withHome(async () => {
+  const checkout = await project({ git: true });
+  const fake = fakeClient({ views: views() });
+  await act(START, { client: fake.client, route: () => 'desktop', findings: NO_CWD, ...noWaker([]) });
+  const tree = await desktopWorktree(checkout, 'add-export-1');
+  recordBuilder(P, 'add-export', { sessionId: S, worktree: tree, branch: 'claude/add-export-1', now });
+  const bad = await act(['builder-started', 'add-export', '--session', 'local x'], { client: fake.client, route: () => 'desktop', findings: NO_CWD, ...noWaker([]) });
+  assert.equal(bad.code, 1);
+  const r = await act(['builder-started', 'add-export', '--session', LOCAL], { client: fake.client, route: () => 'desktop', findings: NO_CWD, ...noWaker([]) });
+  assert.equal(r.code, 0, r.err);
+  assert.equal(fake.writes[0].data.session, LOCAL);
+  const kept = JSON.parse(fs.readFileSync(sessionFile(P, 'add-export'), 'utf8'));
+  assert.deepEqual({ id: kept.sessionId, transcript: kept.transcriptId }, { id: LOCAL, transcript: S });
+}));
+
+test('the foreman\'s own session may be a local_ id', () => withHome(async () => {
+  await project({ git: true });
+  const fake = fakeClient({ views: views() });
+  const r = await act([...START, '--foreman-session', LOCAL], { client: fake.client, route: () => 'desktop', findings: NO_CWD, ...noWaker([]) });
+  assert.equal(r.code, 0, r.err);
+}));
+
 test('builder-started refuses with no adopted record, and a worktree outside .claude/worktrees', () => withHome(async () => {
   const checkout = await project({ git: true });
   const fake = fakeClient({ views: views() });
@@ -157,7 +182,8 @@ test('resume-offer gives a fresh start in the same worktree, with the resume bri
   const offer = offerOf(r.out);
   assert.equal(offer.cwd, tree, 'the same worktree');
   assert.equal(offer.worktree, false, 'Desktop makes no worktree of its own');
-  assert.deepEqual({ i: offer.initiation, f: offer.freshContext, m: offer.permissionMode, w: offer.wakeWhenDone }, { i: 'offer', f: true, m: 'auto', w: true });
+  assert.deepEqual({ i: offer.initiation, f: offer.freshContext, m: offer.permissionMode }, { i: 'offer', f: true, m: 'auto' });
+  assert.equal('wakeWhenDone' in offer, false);
   const lines = offer.prompt.split('\n');
   assert.ok(lines[0].startsWith(BUILDER_PROMPT_LEAD));
   assert.match(lines[0], /resuming/);

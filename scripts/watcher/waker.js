@@ -256,6 +256,8 @@ export const FAILURES_REPORTED = 3;
 export const WAKE_SENDS = 3;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// Claude Desktop's own id for a session it started: `local_` and a UUID (the Desktop route's builders are kept by it).
+const DESKTOP_SESSION = /^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // A session id a run named itself: a plain word, as a `--resume=` argument takes it.
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 // A feature whose first run hasn't named its session yet.
@@ -1859,7 +1861,7 @@ export function makeWaker({
       if (kept.sessionId === null) return STARTING;
       return typeof kept.sessionId === 'string' && RUN_ID.test(kept.sessionId) ? kept.sessionId : null;
     }
-    return typeof kept.sessionId === 'string' && UUID.test(kept.sessionId) ? kept.sessionId : null;
+    return typeof kept.sessionId === 'string' && (UUID.test(kept.sessionId) || DESKTOP_SESSION.test(kept.sessionId)) ? kept.sessionId : null;
   };
 
   // Keeps the session id a feature's first run gave, for its wakes; a first run that gave none leaves no session
