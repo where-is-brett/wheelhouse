@@ -166,6 +166,7 @@ import { readProject } from '../lib/projects.js';
 import { sameRemote } from '../state/git.js';
 import { FOLDER_REMOTE } from '../host/local/folder.js';
 import { sessionsOfProject } from '../agents/project-agent.js';
+import { hostApprovalReady } from '../host/approval-ready.js';
 import { readReadyRecord } from '../survey/ready-record.js';
 import {
   GUARDED_SETTING_WORDS, UNATTENDED_CARD, buildsLevel, isBuildQuestion, settingKey,
@@ -1110,10 +1111,12 @@ async function sendQuestionBack(ctx, views, work, q, problems) {
 
 // The level of build commands on this computer, in the terms renderBrief takes: null off
 // Windows, else `{ level, guardedCommand, shape }`, with the Guarded runner's command where it can
-// be given. Anything that fails reads Ask. At watcher Shape 2 the waker gives a feature session no
-// allow rules (ruling 4), so the brief tells it to ask for a click in the session itself, whatever
-// the level.
-function windowsBuildsOf(ctx, views, config) {
+// be given. The level is the one the project's agent runs the session at: an adapter whose sessions
+// part has `levelRuns` may run a lower one than buildsLevel reads (the waker gives it the same
+// inputs), and the brief names that one. Anything that fails reads Ask. At watcher Shape 2 the
+// waker gives a feature session no allow rules (ruling 4), so the brief tells it to ask for a click
+// in the session itself, whatever the level.
+export function windowsBuildsOf(ctx, views, config) {
   if (ctx.platform !== 'win32') return null;
   const shape = 1;
   let runner = null;
@@ -1121,7 +1124,18 @@ function windowsBuildsOf(ctx, views, config) {
     runner = guardedCommand({ home: wheelhouseHome(), pluginRoot: ctx.pluginRoot, platform: ctx.platform });
   } catch { /* no runner to name: the brief gives the Ask words */ }
   try {
-    return { level: buildsHere(ctx, views).level, guardedCommand: runner, shape };
+    const { level } = buildsHere(ctx, views);
+    const { levelRuns } = sessionsOfProject(config);
+    if (levelRuns === undefined || level === 'ask') return { level, guardedCommand: runner, shape };
+    const runs = levelRuns({
+      level,
+      realUsers: views.settings?.phase?.value === 'launched',
+      keysUnreadable: guardedHere(ctx).readsHeld === true,
+      hostApproval: hostApprovalReady() === true,
+      unattendedConfirmed: level === 'unattended',
+      platform: ctx.platform,
+    });
+    return { level: runs === level ? level : 'ask', guardedCommand: runner, shape };
   } catch {
     return { level: 'ask', guardedCommand: runner, shape };
   }
@@ -1661,6 +1675,7 @@ async function merge(ctx, work, rest) {
     } catch (error) {
       refuse(`Pull request #${pr} for ${work} merged, but its status wasn't written: ${oneLine(error instanceof Error ? error.message : 'unknown error', 200)}. Ask the director`);
     }
+    await closeMergeQuestions(ctx, views, work, pr);
     return status.phase;
   };
   // The closed work's report read `closed`, so nothing that depends on the work could start; its own pull request merged,
@@ -1955,6 +1970,17 @@ async function closeStuckQuestions(ctx, views, work) {
     const id = questionIdOf(data?.id);
     if (q.answer !== null || id === null || !id.foreman || id.work !== work || !Array.isArray(data.options) || !data.options.some((o) => o?.says === restart)) continue;
     await ctx.write('question-closed', { id: data.id, why: `${work} was restarted with act restart, so what this asked about has moved on` });
+  }
+}
+
+// The foreman's own questions about a refused merge of `work` (`--about merge`) that have no answer, once pull request
+// `pr` has merged. What they asked about has moved on, so each is closed with its reason: the director never meets a
+// stale card, and a later slice's refused merge is asked about afresh rather than held behind it.
+async function closeMergeQuestions(ctx, views, work, pr) {
+  for (const q of Object.values(views?.questions ?? {})) {
+    const data = q?.question?.data;
+    if (q?.answer !== null || !isPlain(data) || data.about !== 'merge' || foremanNumber(data.id, work) === null) continue;
+    await ctx.write('question-closed', { id: data.id, why: `Pull request #${pr} for ${work} was merged, so what this asked about has moved on` });
   }
 }
 
