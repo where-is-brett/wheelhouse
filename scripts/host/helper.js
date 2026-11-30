@@ -2594,19 +2594,30 @@ export async function startHelper({
     if (typeof message !== 'string' || message === '' || message.length > HOOK_CARD_CHARS) refuse('the card\'s words must be text');
     if (!Array.isArray(options) || options.length === 0 || options.length > HOOK_OPTIONS_MAX || options.some((o) => typeof o !== 'string' || o === '' || o.length > CHAT_TEXT_CHARS)) refuse('the card\'s options must be a list of words');
   }
-  // Whether `message` is the card `question` as a chat may ask it. The front desk prints a card's chat copy (without its set
-  // line and reply code), and a chat may leave out more of the lines every card closes with: "To know more, just ask." (or
-  // "To change it, …"), the set line and its reply code, and a plain line's closing Terms sentence. Nothing else may differ:
-  // every other line is the card's own, in its order, none added and none left out, so a made-up card or one with a word
-  // changed reads as no card. `grows` names a line that may carry more words after the card's own (the Lift STOP card's
-  // what line, which `cards` extends with what was stopped).
-  const TERMS = / Terms: .*$/;
-  function asAsked(question, message, grows) {
+  // Whether `message` is the card `data` as a chat may ask it. The front desk prints a card's chat copy (without its set line
+  // and reply code), and a chat may leave out more of the lines every card closes with: "To know more, just ask." (or "To
+  // change it, …"), the set line and its reply code, and the glossary's closing Terms sentence, which only the line of the
+  // card's last part carries (its meanwhile or checks). Nothing else may differ: every other line is the card's own, in its
+  // order, none added and none left out, so a made-up card or one with a word changed reads as no card. `grows` names a line
+  // that may carry what `cards` adds to it (the Lift STOP card's what line: what was stopped and what still runs). `exact`
+  // takes the card's words as they are and nothing else.
+  const TERMS = ' Terms: ';
+  // allStoppedWords' first two lines (scripts/lib/heartbeats.js): what was stopped, and nothing or each process still running with
+  // why in brackets.
+  const STOPPED_WORDS = /^Stopped: [^.]+\. Still running: (?:nothing|.+\))\.$/;
+  const withoutTerms = (line) => {
+    const at = line.lastIndexOf(TERMS);
+    return at > 0 && /[.!?]/.test(line[at - 1]) ? line.slice(0, at) : line;
+  };
+  function asAsked(data, message, { grows, exact = false } = {}) {
+    const question = data?.question;
     if (typeof question !== 'string') return false;
     if (question === message) return true;
+    if (exact) return false;
     const lines = question.split('\n');
     const set = setLineOf(question);
     const closing = new Set([TO_KNOW_MORE, TO_CHANGE_IT, ...(set === null ? [] : [set, replyCodeLine(replyCode(set))])]);
+    const termed = new Set([data.parts?.meanwhile, data.parts?.checks].filter((t) => typeof t === 'string'));
     let end = lines.length;
     while (end > 0 && closing.has(lines[end - 1])) end -= 1;
     const body = lines.slice(0, end);
@@ -2615,20 +2626,21 @@ export async function startHelper({
     if (asked.length !== body.length) return false;
     return body.every((line, i) => {
       const got = asked[i];
-      const bare = line.replace(TERMS, '');
-      if (got === line || (bare !== line && got === bare)) return true;
-      return i === grows && got.startsWith(`${line} `) && !got.includes('\n');
+      if (got === line) return true;
+      if (termed.has(line) && withoutTerms(line) !== line && got === withoutTerms(line)) return true;
+      return i === grows && got.startsWith(`${line} `) && STOPPED_WORDS.test(got.slice(line.length + 1));
     });
   }
   // The card these words and options are: a card waiting in the state (one only), or the Lift STOP card while STOP is on.
-  // `{ card, data }`, `{ card }` naming none, or a refusal.
-  function hookCardFor(project, { message, options }) {
+  // `{ card, data }`, `{ card }` naming none, or a refusal. `exact`: by the card's words as they are (/cards/earnable, which the
+  // prompt record asks with the words the picker showed).
+  function hookCardFor(project, { message, options }, { exact = false } = {}) {
     if (stopped()) {
       const lift = composeCard(LIFT_STOP_CARD).card;
-      if (sameOptions(lift.options, options) && asAsked(lift.question, message, 1)) return { card: LIFT_STOP_NAME, data: lift };
+      if (sameOptions(lift.options, options) && asAsked(lift, message, { grows: 1, exact })) return { card: LIFT_STOP_NAME, data: lift };
     }
     const waiting = buildViews(listEvents(stateDir(project), { report: () => {} }), ownKeyOnly(), { now }).waiting ?? [];
-    const found = waiting.filter((w) => sameOptions(w.data?.options, options) && asAsked(w.data?.question, message));
+    const found = waiting.filter((w) => sameOptions(w.data?.options, options) && asAsked(w.data, message, { exact }));
     if (found.length === 0) return { refused: 'no card waiting reads like that, so nothing was recorded for it' };
     if (found.length > 1) return { refused: 'more than one waiting card reads like that, so none can be named' };
     return { card: found[0].id, data: found[0].data };
@@ -2953,7 +2965,7 @@ export async function startHelper({
   async function doEarnable({ project, message, options, label }, ctx) {
     hookBody({ session: 'earnable', message, options });
     if (typeof label !== 'string' || !options.includes(label)) refuse('the click must name one of the card\'s options');
-    const got = hookCardFor(project, { message, options });
+    const got = hookCardFor(project, { message, options }, { exact: true });
     if (got.refused || got.card === LIFT_STOP_NAME) return { ok: true, made: null };
     const event = listEvents(stateDir(project), { report: () => {} }).find((e) => e.kind === 'card' && e.id === got.card);
     const earnedNow = event === undefined ? null : await chatEarned(project, event, label, ctx);

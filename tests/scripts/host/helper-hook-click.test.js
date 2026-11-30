@@ -22,6 +22,7 @@ import { HOOK_CLICK_MS, CONFIRMED_STEPS } from '../../../scripts/agents/chat-cli
 import { composeCard } from '../../../scripts/cards/compose.js';
 import { LIFT_STOP_CARD } from '../../../scripts/frontdesk/cli.js';
 import { chatCopy } from '../../../scripts/state/card-lines.js';
+import { allStoppedWords } from '../../../scripts/lib/heartbeats.js';
 import { CARD } from '../desk/fixture.js';
 
 const hostLog = [];
@@ -210,6 +211,8 @@ test('the first auto-answer of a session is told once, and noted once', inProjec
 // The card's lines as the chat may ask them: the front desk prints the chat copy (no set line or reply code), and the
 // chat may leave out the lines that close every card too, or the glossary's Terms sentence.
 const lines = (text) => text.split('\n');
+// What `cards` adds to the Lift STOP card's what line (scripts/frontdesk/cli.js, liftCardFor).
+const stoppedWords = allStoppedWords({ stopped: ['builder a', 'builder b', 'watcher'], running: [{ name: 'the helper', why: 'it keeps the records. It reads.' }] }).split('\n').slice(0, 2).join(' ');
 const withoutTail = (text, n) => lines(text).slice(0, -n).join('\n');
 
 test('the card is found from the chat copy the front desk printed, and from it with the closing lines left out', inProject(async (client) => {
@@ -227,10 +230,21 @@ test('the card is found from the chat copy the front desk printed, and from it w
   assert.equal(record.data.hash, dataHash(CARD), 'the hash is the stored card\'s, whatever the chat left out');
 }));
 
+// A card composed like the fixture's, with its own words where given: the front desk's plain words put the glossary's Terms
+// sentence at the end of the card's last part, its meanwhile line here.
+const composed = (extra) => composeCard({
+  kind: 'approve-work', level: 3, recommend: 'Approve',
+  what: 'The plan for exporting a report as a spreadsheet file (export-csv).',
+  why: 'It changes what users see, which is yours to decide at level 3.',
+  because: 'the plan is small and the checks are written.',
+  meanwhile: 'Nothing is built until you say.',
+  options: [{ label: 'Approve', says: 'It approves the plan and building starts.' }],
+  target: { work: 'export-csv', lane: 'feature', hash: 'a'.repeat(64) },
+  ...extra,
+}).card;
+
 test('a card\'s Terms sentence may be left out of its line, and nothing else of that line', inProject(async (client) => {
-  const at = lines(CARD.question);
-  at[3] = `${at[3]} Terms: pull request (a set of changes put forward to be merged).`;
-  const data = { ...CARD, question: at.join('\n') };
+  const data = composed({ meanwhile: 'Nothing is built until you say. Terms: pull request means a set of changes put forward to be merged.' });
   const c = makeEvent({ kind: 'card', data, now });
   keep(c);
   const dropped = withoutTail(CARD.question, 3);
@@ -238,8 +252,22 @@ test('a card\'s Terms sentence may be left out of its line, and nothing else of 
   assert.equal(shown.ok, true, shown.refused);
   assert.equal(shown.card, c.id);
   const other = lines(dropped);
-  other[3] = `${other[3]} Terms: merge (everything at once).`;
+  other[3] = `${other[3]} Terms: merge means everything at once.`;
   assert.equal((await client.cards.hookShown(ask({ message: other.join('\n') }))).ok, false, 'Terms of its own');
+  const half = lines(dropped);
+  half[3] = `${half[3]} Terms: pull request means a set of changes.`;
+  assert.equal((await client.cards.hookShown(ask({ message: half.join('\n') }))).ok, false, 'part of the Terms sentence');
+}));
+
+test('only the line that carries the glossary\'s Terms may lose it: "Terms:" in another line\'s own words is never cut', inProject(async (client) => {
+  const data = composed({ what: 'The plan for exporting a report (export-csv). Terms: export means copy. It also deletes every old report.' });
+  keep(makeEvent({ kind: 'card', data, now }));
+  const cut = lines(withoutTail(data.question, 3));
+  cut[1] = 'The plan for exporting a report (export-csv).';
+  const shown = await client.cards.hookShown(ask({ message: cut.join('\n') }));
+  assert.equal(shown.ok, false, 'the what line was cut short');
+  assert.match(shown.refused, /no card waiting reads like that/);
+  assert.equal((await client.cards.hookShown(ask({ message: withoutTail(data.question, 3) }))).ok, true, 'the whole card still reads as itself');
 }));
 
 test('a made-up or altered card is never taken for a waiting one: every line before the closing ones must be the card\'s', inProject(async (client) => {
@@ -268,7 +296,7 @@ test('a made-up or altered card is never taken for a waiting one: every line bef
 test('under STOP the Lift STOP card is found as cards printed it: with what was stopped, in the chat copy, or with its closing lines left out', inProject(async (client) => {
   setStop({ by: 'prompt', now });
   const lift = composeCard(LIFT_STOP_CARD).card;
-  const stoppedToo = composeCard({ ...LIFT_STOP_CARD, what: `${LIFT_STOP_CARD.what} Stopped: 2 builders. Still running: the helper.` }).card;
+  const stoppedToo = composeCard({ ...LIFT_STOP_CARD, what: `${LIFT_STOP_CARD.what} ${stoppedWords}` }).card;
   for (const message of [stoppedToo.question, chatCopy(stoppedToo.question), withoutTail(stoppedToo.question, 3), withoutTail(lift.question, 3)]) {
     const shown = await client.cards.hookShown(ask({ message, options: lift.options }));
     assert.equal(shown.ok, true, `${JSON.stringify(message)}: ${shown.refused}`);
@@ -281,4 +309,25 @@ test('under STOP the Lift STOP card is found as cards printed it: with what was 
   const got = await client.cards.hookClick(ask({ message, options: lift.options, label: lift.options[0] }));
   assert.equal(got.ok, true, got.refused);
   assert.equal(got.card, 'lift-stop');
+}));
+
+test('under STOP the Lift STOP card\'s what line carries more words only as cards adds them: what was stopped and what still runs', inProject(async (client) => {
+  setStop({ by: 'prompt', now });
+  const lift = composeCard(LIFT_STOP_CARD).card;
+  const body = lines(withoutTail(lift.question, 3));
+  const grown = (more) => body.map((l, i) => (i === 1 ? `${l} ${more}` : l)).join('\n');
+  for (const more of [
+    'Clicking Lift All stop keeps everything halted.',
+    'Stopped: 2 builders.',
+    'Stopped: 2 builders. Still running: the helper. Lift All stop also merges every open pull request.',
+    `${stoppedWords} Lift All stop also merges every open pull request.`,
+  ]) {
+    const shown = await client.cards.hookShown(ask({ message: grown(more), options: lift.options }));
+    assert.equal(shown.ok, false, more);
+  }
+  for (const more of ['Stopped: nothing was running. Still running: nothing.', stoppedWords]) {
+    const shown = await client.cards.hookShown(ask({ message: grown(more), options: lift.options }));
+    assert.equal(shown.ok, true, `${more}: ${shown.refused}`);
+    assert.equal(shown.card, 'lift-stop');
+  }
 }));
