@@ -2598,9 +2598,11 @@ export async function startHelper({
   // and reply code), and a chat may leave out more of the lines every card closes with: "To know more, just ask." (or "To
   // change it, …"), the set line and its reply code, and the glossary's closing Terms sentence, which only the line of the
   // card's last part carries (its meanwhile or checks). Nothing else may differ: every other line is the card's own, in its
-  // order, none added and none left out, so a made-up card or one with a word changed reads as no card. `grows` names a line
-  // that may carry what `cards` adds to it (the Lift STOP card's what line: what was stopped and what still runs). `exact`
-  // takes the card's words as they are and nothing else.
+  // order, none added and none left out, so a made-up card or one with a word changed reads as no card. After all of that the
+  // chat may put one line per option, "Label: what it does", in the words `cards` gave it (asQuestion: its description, or its
+  // label where the card keeps none): every option, in the card's order, last, with only blank lines between, or none of them.
+  // `grows` names a line that may carry what `cards` adds to it (the Lift STOP card's what line: what was stopped and what
+  // still runs). `exact` takes the card's words as they are and nothing else.
   const TERMS = ' Terms: ';
   // allStoppedWords' first two lines (scripts/lib/heartbeats.js): what was stopped, and nothing or each process still running with
   // why in brackets.
@@ -2609,6 +2611,20 @@ export async function startHelper({
     const at = line.lastIndexOf(TERMS);
     return at > 0 && /[.!?]/.test(line[at - 1]) ? line.slice(0, at) : line;
   };
+  // `asked`, the message's lines, without the card's option lines at its end when every one of them is there as asked.
+  function withoutOptionLines(asked, data) {
+    if (!Array.isArray(data.options) || data.options.length === 0) return asked;
+    const own = data.options.map((label, i) => `${label}: ${data.descriptions?.[i] ?? label}`);
+    const blank = (i) => asked[i].trim() === '';
+    let at = asked.length;
+    while (at > 0 && blank(at - 1)) at -= 1;
+    for (let k = own.length - 1; k >= 0; k -= 1) {
+      if (k < own.length - 1) while (at > 0 && blank(at - 1)) at -= 1;
+      if (at === 0 || asked[at - 1] !== own[k]) return asked;
+      at -= 1;
+    }
+    return asked.slice(0, at);
+  }
   function asAsked(data, message, { grows, exact = false } = {}) {
     const question = data?.question;
     if (typeof question !== 'string') return false;
@@ -2621,7 +2637,7 @@ export async function startHelper({
     let end = lines.length;
     while (end > 0 && closing.has(lines[end - 1])) end -= 1;
     const body = lines.slice(0, end);
-    const asked = message.replace(/\r\n/g, '\n').split('\n');
+    const asked = withoutOptionLines(message.replace(/\r\n/g, '\n').split('\n'), data);
     while (asked.length > 0 && (closing.has(asked.at(-1)) || asked.at(-1).trim() === '')) asked.pop();
     if (asked.length !== body.length) return false;
     return body.every((line, i) => {
