@@ -137,7 +137,9 @@ test('ask --kind build-command writes its own three options, recommending once',
   const lines = [];
   const io = { cwd: tree, client, out: (t) => lines.push(t), err: (t) => lines.push(t) };
   assert.equal(await main(['ask', ...BUILD], io), 0, lines.join(''));
-  assert.deepEqual(lines, ['q-login-page-3\n']);
+  // A build-command question says to stop: run in the background, a command run before the answer has no grant and is refused.
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^q-login-page-3\nRun none of these commands until the director answers\. End your turn now: you are woken once they answer\.\n$/);
   assert.deepEqual(calls.at(-1), { cwd: tree });
   const outside = { ok: false, refused: 'This folder is not inside a Wheelhouse project, so the helper does not know which project to act on.' };
   assert.equal(await main(['ask', ...BUILD], { ...io, client: configClient(null, outside).client }), 1);

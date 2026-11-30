@@ -107,6 +107,7 @@ export function fakeClient({ views = emptyViews(), cfg = config(), answers = {} 
     if (kind === 'feature') views.features[data.work] = { key: data.work, id, at: t, data };
     else if (kind === 'report') views.reports[data.work] = { key: data.work, id, at: t, data };
     else if (kind === 'question') views.questions[data.id] = { question: { key: data.id, id, at: t, data }, answer: null };
+    else if (kind === 'question-closed') delete views.questions[data.id];
     else if (kind === 'work') views.work[data.id] = { work: { key: data.id, id, at: t, data }, since: views.work[data.id]?.since ?? t, approved: false };
   };
   const client = {

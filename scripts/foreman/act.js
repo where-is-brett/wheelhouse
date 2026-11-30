@@ -166,6 +166,7 @@ import { readProject } from '../lib/projects.js';
 import { sameRemote } from '../state/git.js';
 import { FOLDER_REMOTE } from '../host/local/folder.js';
 import { sessionsOfProject } from '../agents/project-agent.js';
+import { hostApprovalReady } from '../host/approval-ready.js';
 import { readReadyRecord } from '../survey/ready-record.js';
 import {
   GUARDED_SETTING_WORDS, UNATTENDED_CARD, buildsLevel, isBuildQuestion, settingKey,
@@ -1115,10 +1116,12 @@ async function sendQuestionBack(ctx, views, work, q, problems) {
 
 // The level of build commands on this computer, in the terms renderBrief takes: null off
 // Windows, else `{ level, guardedCommand, shape }`, with the Guarded runner's command where it can
-// be given. Anything that fails reads Ask. At watcher Shape 2 the waker gives a feature session no
-// allow rules (ruling 4), so the brief tells it to ask for a click in the session itself, whatever
-// the level.
-function windowsBuildsOf(ctx, views, config) {
+// be given. The level is the one the project's agent runs the session at: an adapter whose sessions
+// part has `levelRuns` may run a lower one than buildsLevel reads (the waker gives it the same
+// inputs), and the brief names that one. Anything that fails reads Ask. At watcher Shape 2 the
+// waker gives a feature session no allow rules (ruling 4), so the brief tells it to ask for a click
+// in the session itself, whatever the level.
+export function windowsBuildsOf(ctx, views, config) {
   if (ctx.platform !== 'win32') return null;
   const shape = 1;
   let runner = null;
@@ -1126,7 +1129,18 @@ function windowsBuildsOf(ctx, views, config) {
     runner = guardedCommand({ home: wheelhouseHome(), pluginRoot: ctx.pluginRoot, platform: ctx.platform });
   } catch { /* no runner to name: the brief gives the Ask words */ }
   try {
-    return { level: buildsHere(ctx, views).level, guardedCommand: runner, shape };
+    const { level } = buildsHere(ctx, views);
+    const { levelRuns } = sessionsOfProject(config);
+    if (levelRuns === undefined || level === 'ask') return { level, guardedCommand: runner, shape };
+    const runs = levelRuns({
+      level,
+      realUsers: views.settings?.phase?.value === 'launched',
+      keysUnreadable: guardedHere(ctx).readsHeld === true,
+      hostApproval: hostApprovalReady() === true,
+      unattendedConfirmed: level === 'unattended',
+      platform: ctx.platform,
+    });
+    return { level: runs === level ? level : 'ask', guardedCommand: runner, shape };
   } catch {
     return { level: 'ask', guardedCommand: runner, shape };
   }
@@ -1293,6 +1307,12 @@ async function extraPlan(ctx, work, rest) {
   ctx.say(`Its plan is ${oneLine(q.plan, 120)} in ${work}'s worktree. ${free ? 'It may start without an approval.' : "It needs the director's approval to start."}`);
 }
 
+// What a foreman's question may be about, so a wake that finds the same refusal again raises no second card.
+const ABOUTS = ['start', 'merge'];
+
+// The foreman's unanswered question about `about` among `asked`, or undefined.
+const openAbout = (asked, about) => asked.find((q) => q.answer === null && q.question.data.about === about);
+
 const foremanNumber = (id, work) => {
   const named = questionIdOf(id);
   return named !== null && named.work === work && named.foreman ? named.n : null;
@@ -1308,7 +1328,7 @@ function askArguments(work, rest) {
     const level = needed(found, 'level');
     if (!/^[1-4]$/.test(level)) refuse('--level is a decision level from 1 to 4');
     const about = single(found, 'about');
-    if (about !== undefined && about !== 'start') refuse('--about is start, for a question about work that could not start');
+    if (about !== undefined && !ABOUTS.includes(about)) refuse('--about is start, for a question about work that could not start, or merge, for one about a pull request that was not merged');
     return { what, why, recommendation, level, about, options: optionsOf(found, recommendation) };
   } catch (error) {
     if (error instanceof ForemanError) refuse(`${error.message}. Type it on one line, like this: ${askExample(work)}`);
@@ -1331,9 +1351,9 @@ async function ask(ctx, work, rest) {
     ctx.say(`The director was asked this already: ${again.question.data.id}.`);
     return;
   }
-  // Each wake that finds a start refused again would raise a new card, worded afresh, so one question about the start stands
-  // until the director answers it. A question about anything else is raised as it comes.
-  const open = about === 'start' ? asked.find((q) => q.answer === null && q.question.data.about === 'start') : undefined;
+  // Each wake that finds a start or a merge refused again would raise a new card, worded afresh, so one question about the
+  // start, and one about the merge, stands until the director answers it. A question about anything else is raised as it comes.
+  const open = about === undefined ? undefined : openAbout(asked, about);
   if (open) {
     ctx.say(`The director was asked about ${work} already: ${open.question.data.id}. It waits for their answer.`);
     return;
@@ -1622,6 +1642,13 @@ async function merge(ctx, work, rest) {
   const closed = featureOf(views, work)?.step === 'closed';
   if (!closed) liveFeature(views, work);
   if (atTheHelm(ctx, work)) return;
+  // A refused merge is asked about once: each merge-ready wake tries again, and while the director's answer to the first
+  // question waits, a refusal says so rather than raise a second card worded afresh.
+  const refuseMerge = (words) => {
+    const asked = Object.values(views.questions ?? {}).filter((q) => isPlain(q?.question?.data) && foremanNumber(q.question.data.id, work) !== null);
+    const open = openAbout(asked, 'merge');
+    refuse(open ? `${words} The director was asked about it already: ${open.question.data.id}. Nothing to do until they answer.` : `${words} Ask the director, with --about merge; don't try again.`);
+  };
   const worktree = worktreeOf(ctx.project, views, work);
   const kept = readPrRecord(worktree);
   if (kept === null) refuse(closed ? `${work} is closed` : `${work} has no pull request kept in its pr.json`);
@@ -1653,6 +1680,7 @@ async function merge(ctx, work, rest) {
     } catch (error) {
       refuse(`Pull request #${pr} for ${work} merged, but its status wasn't written: ${oneLine(error instanceof Error ? error.message : 'unknown error', 200)}. Ask the director`);
     }
+    await closeMergeQuestions(ctx, views, work, pr);
     return status.phase;
   };
   // The closed work's report read `closed`, so nothing that depends on the work could start; its own pull request merged,
@@ -1685,7 +1713,7 @@ async function merge(ctx, work, rest) {
     await gateAsks(ctx, { work, pr, ask: 'ci-push', sha: ciPush.sha, branch: ciPush.branch, ...from }, `their push of ${ciPush.branch}, which changes a CI file`);
     return;
   }
-  if (updated?.ok !== true) refuse(`Pull request #${pr} for ${work} couldn't be brought up to date: ${refusal(updated)}. Ask the director; don't try again.`);
+  if (updated?.ok !== true) refuseMerge(`Pull request #${pr} for ${work} couldn't be brought up to date: ${refusal(updated)}.`);
   // A new head needs CI on that exact commit before the gate lets it merge (design section 12).
   if (updated.updated === true) {
     ctx.say(`Brought pull request #${pr} for ${work} up to date at ${short(updated.head)}; the merge waits for CI on that commit, and the next merge-ready wakes the Bosun.`);
@@ -1703,7 +1731,7 @@ async function merge(ctx, work, rest) {
     await gateAsks(ctx, { work, pr, ask: 'approval', sha: approval.commit }, 'their approval of that commit');
     return;
   }
-  if (merged?.ok !== true) refuse(`Pull request #${pr} for ${work} was not merged: ${refusal(merged)}. Ask the director; don't try again.`);
+  if (merged?.ok !== true) refuseMerge(`Pull request #${pr} for ${work} was not merged: ${refusal(merged)}.`);
   if (typeof merged.briefing === 'string' && merged.briefing !== '') await releaseMerged(ctx, pr, merged);
   const phase = await markMerged();
   ctx.say(`Merged pull request #${pr} for ${work} at ${short(merged.sha)}; its status reads ${phase}.${Array.isArray(merged.answeredNoChange) && merged.answeredNoChange.length > 0 ? ` The session marked the director's answer to ${merged.answeredNoChange.join(', ')} as needing no change.` : ''}`);
@@ -1947,6 +1975,17 @@ async function closeStuckQuestions(ctx, views, work) {
     const id = questionIdOf(data?.id);
     if (q.answer !== null || id === null || !id.foreman || id.work !== work || !Array.isArray(data.options) || !data.options.some((o) => o?.says === restart)) continue;
     await ctx.write('question-closed', { id: data.id, why: `${work} was restarted with act restart, so what this asked about has moved on` });
+  }
+}
+
+// The foreman's own questions about a refused merge of `work` (`--about merge`) that have no answer, once pull request
+// `pr` has merged. What they asked about has moved on, so each is closed with its reason: the director never meets a
+// stale card, and a later slice's refused merge is asked about afresh rather than held behind it.
+async function closeMergeQuestions(ctx, views, work, pr) {
+  for (const q of Object.values(views?.questions ?? {})) {
+    const data = q?.question?.data;
+    if (q?.answer !== null || !isPlain(data) || data.about !== 'merge' || foremanNumber(data.id, work) === null) continue;
+    await ctx.write('question-closed', { id: data.id, why: `Pull request #${pr} for ${work} was merged, so what this asked about has moved on` });
   }
 }
 

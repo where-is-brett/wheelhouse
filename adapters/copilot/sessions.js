@@ -546,6 +546,9 @@ export function sessionsPart({ ready = BACKGROUND_SESSIONS_READY, plan: given = 
     beforeWork,
     pruneActivity,
     grantProofs: GRANT_PROOFS,
+    // The level of build commands a feature session runs at, as featureRules gives its rules: levelAllowed's
+    // answer, so a brief names the level the session is given and not one it would be refused at.
+    levelRuns: (inputs) => levelAllowed(inputs).level,
   });
 }
 
