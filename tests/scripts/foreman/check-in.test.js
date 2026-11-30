@@ -61,3 +61,9 @@ test('ending a check-in removes it only for the session that holds it', () => wi
   endCheckIn(P, { sessionId: A });
   assert.equal(checkInAge(P, { now: at(1) }), null);
 }));
+
+test('a session id may carry an underscore, as Desktop\'s local_ ids do', () => withHome(async () => {
+  await project();
+  assert.deepEqual(checkIn(P, { sessionId: 'local_aaaaaaaa-1111-2222-3333-444444444444', now: at(0) }), { ok: true });
+  assert.equal(checkIn(P, { sessionId: 'local aaaaaaaa', now: at(1) }).ok, false);
+}));

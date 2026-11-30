@@ -6,9 +6,14 @@ import { DESKTOP_FINDINGS, desktopFindings } from '../../../scripts/foreman/desk
 
 // The probe note (docs/specs/notes/2026-11-24-desktop-probe.md): an offer takes no `cwd`; Desktop nested every started session
 // by itself, with no option to pass, so there is no option name to hold; quitting and reopening was not tried.
-test('the probe note: no cwd on an offer, no nesting option, and quit and reopen at its default', () => {
-  assert.deepEqual(desktopFindings(), { cwdOnOffer: false, nesting: { how: null }, quitAndReopen: 'message-then-fresh-start' });
+test('the probe note: no cwd on an offer, automatic nesting with no option, and quit and reopen at its default', () => {
+  assert.deepEqual(desktopFindings(), { cwdOnOffer: false, nesting: { automatic: true, how: null }, quitAndReopen: 'message-then-fresh-start' });
   assert.equal(Object.isFrozen(DESKTOP_FINDINGS), true);
+});
+
+test('a test can turn automatic nesting off, and handing in an option does not turn it on', () => {
+  assert.equal(desktopFindings({ nesting: { automatic: false, how: null } }).nesting.automatic, false);
+  assert.equal(desktopFindings({ nesting: { how: null } }).nesting.automatic, false);
 });
 
 test('what a test hands in overrides each finding on its own', () => {

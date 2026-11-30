@@ -218,10 +218,10 @@ test('the skill makes the drift card the one exception to waiting or dropping at
   assert.match(body, /wait, or drop the work\. The exception is the card for a document changed since its approval, which the wake's command puts with its own options\./);
 });
 
-test('the Desktop loop names the offer, Auto, wake_when_done, nesting from the probe, stop_session on STOP and pause, archive_session on remove or merge, and its exits', () => {
+test('the Desktop loop names the offer, Auto, nesting from the probe, stop_session on STOP and pause, archive_session on remove or merge, and its exits', () => {
   const [, desktop] = /## On the Desktop route\n([\s\S]*?)(?=\n## |$)/.exec(raw) ?? [];
   assert.ok(desktop, 'a section for the Desktop route');
-  for (const word of ['start_session', 'initiation: offer', 'Auto', 'wake_when_done', 'send_message', 'stop_session', 'archive_session', 'Run wait as', '--take', '--finish', '--ended']) {
+  for (const word of ['start_session', 'initiation: offer', 'Auto', 'send_message', 'stop_session', 'archive_session', 'Run wait as', '--take', '--finish', '--ended']) {
     assert.ok(desktop.includes(word), `the Desktop route names ${word}`);
   }
   for (const exit of ['wakes: <n>', 'no wake', 'route changed', 'all stop', 'another foreman']) assert.ok(desktop.includes(exit), `the exit "${exit}"`);
@@ -230,6 +230,8 @@ test('the Desktop loop names the offer, Auto, wake_when_done, nesting from the p
   // Offers carry nothing from a wake: the title and prompt are `act start`'s own.
   assert.match(desktop, /Desktop offer: /);
   assert.match(desktop, /act builder-started/);
+  // A builder that stopped at the folder check is not waited on: the piece waits for a restart with the worktree switch on.
+  assert.match(desktop, /isn't a linked worktree[^\n]*waits for a restart with the worktree switch on/);
   // The commands the section names are ones the scripts have.
   assert.doesNotMatch(desktop, /`(git|npm|gh|glab|cd|rm|bash|sh|node -e) /);
 });

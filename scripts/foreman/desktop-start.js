@@ -1,7 +1,7 @@
 // scripts/foreman/desktop-start.js
 // A builder's title and prompt on the Desktop route (builders and settings design, sections 7.3 and 7.4), built from the
 // record and never from a wake file. The foreman passes them to `start_session` with `initiation: offer`, fresh context,
-// worktree on, Auto, `wake_when_done`, and the nesting option when the probe found one (scripts/foreman/desktop-findings.js).
+// worktree on, Auto, and the nesting option when the probe found one (scripts/foreman/desktop-findings.js).
 import { BUILDER_PROMPT_LEAD } from './prompt-lead.js';
 import { desktopFindings } from './desktop-findings.js';
 
@@ -22,7 +22,7 @@ export function markerOf(prompt) {
   return m !== null && PROJECT.test(m[1]) && WORK.test(m[2]) ? { project: m[1], work: m[2] } : null;
 }
 
-// "Wheelhouse · <piece title>" where Desktop nests builders under the foreman, else "Wheelhouse · <project> · <piece title>".
+// "Wheelhouse · <piece title>" where builders nest under the foreman (by themselves or by an option), else "Wheelhouse · <project> · <piece title>".
 // Under 60 characters: the piece's title is shortened first, and the project only if it alone is too long.
 export function builderTitle({ project, title, nested }) {
   const prefix = nested ? 'Wheelhouse · ' : `Wheelhouse · ${project.length > 30 ? `${project.slice(0, 29)}${ELLIPSIS}` : project} · `;
@@ -38,12 +38,12 @@ export function builderStart({ project, work, title, brief, findings = desktopFi
   if (typeof project !== 'string' || !PROJECT.test(project)) throw new Error('The project is letters, digits, dots, hyphens and underscores');
   if (typeof work !== 'string' || !WORK.test(work)) throw new Error('The work id is lower-case letters, digits and hyphens');
   const how = findings.nesting.how;
-  const nested = how !== null;
+  const nested = findings.nesting.automatic === true || how !== null;
   // A resume is a fresh session in the piece's own worktree after Desktop closed on the one before (design section 7.5): it reads
   // the record and carries on, and Desktop makes no worktree for it.
   const said = resume
     ? `you are resuming the session for ${work}: Desktop closed and your first session ended. First check that your working folder is ${worktree}: if it isn't, change nothing and end your turn saying only that. Otherwise read your brief and the record, then carry on from where it left off. Your brief follows.`
-    : `you are the session for ${work}, and your brief follows.`;
+    : `you are the session for ${work}. First check that your working folder is a linked worktree of the project, not its main checkout: if it isn't, change nothing and end your turn saying only that. Otherwise your brief follows.`;
   const prompt = `${BUILDER_PROMPT_LEAD} ${said}\n${markerLine(project, work)}\n\n${brief}`;
   return {
     title: builderTitle({ project, title, nested }),
@@ -52,8 +52,7 @@ export function builderStart({ project, work, title, brief, findings = desktopFi
     freshContext: true,
     worktree: !resume,
     permissionMode: 'auto',
-    wakeWhenDone: true,
-    ...(nested && typeof foremanSessionId === 'string' ? { nest: { [how]: foremanSessionId } } : {}),
+    ...(how !== null && typeof foremanSessionId === 'string' ? { nest: { [how]: foremanSessionId } } : {}),
     ...((resume || findings.cwdOnOffer) && typeof worktree === 'string' ? { cwd: worktree } : {}),
   };
 }

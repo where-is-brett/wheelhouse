@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  main, FOREMAN_QUESTIONS, extraPlanId, unattendedCardData, unattendedCardFault,
+  main, FOREMAN_QUESTIONS, extraPlanId, unattendedCardData, unattendedCardFault, windowsBuildsOf,
 } from '../../../scripts/foreman/act.js';
 import { cardProblems } from '../../../scripts/hooks/card-check.js';
 import { briefingLine } from '../../../scripts/lineage/release.js';
@@ -1199,6 +1199,41 @@ test('start tells a Windows session how to run its build commands at the level t
   }
 });
 
+// Guarded confirmed on `computer`, as the views give it.
+function guardedOn(views, computer) {
+  views.settings = {
+    [settingKey(computer)]: {
+      key: settingKey(computer), id: 'e-g', at: '2026-10-19T08:00:00.000Z', value: 'guarded', before: null, computer, confirmedOn: computer, line: null,
+    },
+  };
+  views.unconfirmed = [];
+  return views;
+}
+
+test('a Windows session\'s brief names the level its agent runs build commands at', () => withHome(async () => {
+  // A self-test that held writes but didn't find the keys unreadable: Claude Code runs Guarded on it, while
+  // Copilot runs Ask until the host's approval is ready, so its brief gives the Ask words.
+  const result = { at: new Date(T0 - 60 * 60 * 1000).toISOString(), lowStarts: true, writeHeld: true, keysReadHeld: false };
+  fs.mkdirSync(path.dirname(selfTestFile(wheelhouseHome())), { recursive: true });
+  fs.writeFileSync(selfTestFile(wheelhouseHome()), JSON.stringify(result));
+  await project({ git: true });
+  const ctx = { ...onWindows, project: P, now: () => new Date(T0) };
+  const copilot = config({ agents: { [computerId()]: 'copilot' } });
+  const level = (views, cfg) => windowsBuildsOf(ctx, views, cfg).level;
+  assert.equal(level(guardedOn(startViews(), computerId()), config()), 'guarded', 'on Claude Code');
+  assert.equal(level(guardedOn(startViews(), computerId()), copilot), 'ask', 'on Copilot');
+  // Copilot runs Guarded where the self-test found the keys unreadable.
+  fs.writeFileSync(selfTestFile(wheelhouseHome()), JSON.stringify({ ...result, keysReadHeld: true }));
+  assert.equal(level(guardedOn(startViews(), computerId()), copilot), 'guarded', 'on Copilot, keys unreadable');
+  // Unattended on Copilot needs a project without real users, as the waker gives it.
+  assert.equal(level(unattendedOn(startViews(), computerId()), copilot), 'unattended', 'Copilot, no real users');
+  const launched = unattendedOn(startViews(), computerId());
+  launched.settings.phase = { key: 'phase', value: 'launched' };
+  assert.equal(level(launched, copilot), 'ask', 'Copilot, real users');
+  assert.equal(level(launched, config()), 'unattended', 'Claude Code, real users');
+  assert.equal(windowsBuildsOf({ ...ctx, platform: 'linux' }, startViews(), copilot), null, 'off Windows');
+}));
+
 test('question offers the Unattended card on a feature\'s third build-command question that day, once, after the question', () => withHome(async () => {
   const computer = computerId();
   // Two asked yesterday, and yesterday's offer: neither counts today.
@@ -1704,7 +1739,7 @@ test('merge brings the pull request up to date, then merges it, or waits for CI 
   const refused = fakeClient({ views });
   const r = await act(['merge', 'mine'], { client: refused.client });
   refusedInOneLine(r);
-  assert.match(r.err.trim(), /^Pull request #12 for mine couldn't be brought up to date: unknown request\. Ask the director; don't try again\.$/);
+  assert.match(r.err.trim(), /^Pull request #12 for mine couldn't be brought up to date: unknown request\. Ask the director, with --about merge; don't try again\.$/);
   assert.deepEqual(refused.calls.map(([name]) => name), ['prState', 'updateBranch']);
   assert.deepEqual(kept(), { pr: 12, plan: 'docs/plans/a.md' });
 
@@ -1720,7 +1755,7 @@ test('merge brings the pull request up to date, then merges it, or waits for CI 
   const gate = fakeClient({ views, answers: { updateBranch: current, merge: { ok: false, refused: 'no signed CLEAN review on the head commit' } } });
   const no = await act(['merge', 'mine'], { client: gate.client });
   refusedInOneLine(no);
-  assert.match(no.err.trim(), /^Pull request #12 for mine was not merged: no signed CLEAN review on the head commit\. Ask the director; don't try again\.$/);
+  assert.match(no.err.trim(), /^Pull request #12 for mine was not merged: no signed CLEAN review on the head commit\. Ask the director, with --about merge; don't try again\.$/);
   assert.equal(kept().merged, undefined);
 
   const ok = fakeClient({ views, answers: { updateBranch: current } });
@@ -2006,13 +2041,13 @@ test('a merge that waits only for the director\'s click records what it waits fo
   const mixed = fakeClient({ views, answers: { updateBranch: current, merge: more } });
   const asked = await act(['merge', 'mine'], { client: mixed.client });
   refusedInOneLine(asked);
-  assert.match(asked.err, /Ask the director; don't try again\.$/m);
+  assert.match(asked.err, /Ask the director, with --about merge; don't try again\.$/m);
   assert.deepEqual(mixed.writes, []);
   // One reason with no need named is put to the director too.
   const plain = fakeClient({ views, answers: { updateBranch: current, merge: { ok: false, refused: 'CI has not passed on bbbbbbb', reasons: ['CI has not passed on bbbbbbb'] } } });
   const told = await act(['merge', 'mine'], { client: plain.client });
   refusedInOneLine(told);
-  assert.match(told.err, /^Pull request #12 for mine was not merged: CI has not passed on bbbbbbb\. Ask the director; don't try again\.$/m);
+  assert.match(told.err, /^Pull request #12 for mine was not merged: CI has not passed on bbbbbbb\. Ask the director, with --about merge; don't try again\.$/m);
   // A need that names another commit than one in full is not waited on either.
   const odd = fakeClient({ views, answers: { updateBranch: current, merge: { ...approval, needs: { approval: { pr: 12, commit: 'b'.repeat(12) } } } } });
   refusedInOneLine(await act(['merge', 'mine'], { client: odd.client }));
@@ -2414,6 +2449,60 @@ test('a question about a refused start is asked once while it waits, however it 
   const other = await ask('Which colour should the button be?', false);
   assert.match(other.out, /Asked the director: q-add-export-1000002/);
   assert.equal(fake.writes.filter((w) => w.kind === 'question').length, 2);
+}));
+
+test('a question about a refused merge is asked once while it waits, however it is worded, and the merge refused again asks nothing more', () => withHome(async () => {
+  const checkout = await project();
+  const views = emptyViews();
+  views.work.mine = workView('mine');
+  const wt = worktree(checkout, 'mine', { pr: { pr: 12, plan: 'docs/plans/a.md' } });
+  views.features.mine = featureView('mine', { step: 'building', worktree: wt });
+  const fake = fakeClient({ views, answers: { updateBranch: { ok: true, updated: false, head: 'b'.repeat(40) }, merge: { ok: false, refused: 'what passed review is not what is on the pull request now' } } });
+  const ask = (what, recommend, about = true) => act(['ask', 'mine', '--what', what, '--why', 'It was built with something that has since changed.', '--option', 'Rebuild=act restart mine', '--option', 'Wait=waiting', '--recommend', recommend, '--level', '3', ...(about ? ['--about', 'merge'] : [])], { client: fake.client });
+
+  const refused = await act(['merge', 'mine'], { client: fake.client });
+  refusedInOneLine(refused);
+  assert.match(refused.err, /Ask the director, with --about merge; don't try again\./);
+  const first = await ask('Pull request #12 cannot go in yet. What should happen?', 'Rebuild');
+  assert.match(first.out, /Asked the director: q-mine-1000001/);
+  // The next merge-ready wake: the merge is refused again, and the open question is the one the director answers.
+  const again = await act(['merge', 'mine'], { client: fake.client });
+  refusedInOneLine(again);
+  assert.match(again.err, /The director was asked about it already: q-mine-1000001\. Nothing to do until they answer\.\n?$/);
+  const second = await ask('The change was built with an older Wheelhouse. Wait or rebuild?', 'Wait');
+  assert.match(second.out, /asked about mine already: q-mine-1000001/);
+  assert.equal(fake.writes.filter((w) => w.kind === 'question').length, 1, 'one question, one recommendation');
+  const other = await ask('Which colour should the button be?', 'Wait', false);
+  assert.match(other.out, /Asked the director: q-mine-1000002/);
+}));
+
+test('a merge closes the work\'s open questions about a refused merge, so the next slice\'s refusal is asked afresh', () => withHome(async () => {
+  const checkout = await project();
+  const views = emptyViews();
+  views.work.mine = workView('mine');
+  const wt = worktree(checkout, 'mine', { pr: { pr: 12, plan: 'docs/plans/a.md' } });
+  views.features.mine = featureView('mine', { step: 'building', worktree: wt });
+  const answers = { prState: { ok: true, result: { state: 'open' } }, updateBranch: { ok: false, refused: 'the branch is behind' }, merge: { ok: true, sha: 'c'.repeat(40) } };
+  const fake = fakeClient({ views, answers });
+  const ask = (what, about) => act(['ask', 'mine', '--what', what, '--why', 'It could not be brought up to date.', '--option', 'Wait=waiting', '--option', 'Rebuild=act restart mine', '--recommend', 'Wait', '--level', '3', ...(about ? ['--about', about] : [])], { client: fake.client });
+
+  refusedInOneLine(await act(['merge', 'mine'], { client: fake.client }));
+  assert.match((await ask('Pull request #12 cannot go in yet.', 'merge')).out, /Asked the director: q-mine-1000001/);
+  assert.match((await ask('Which colour should the button be?')).out, /Asked the director: q-mine-1000002/);
+  // A later try goes through: the merge question is closed with its reason, and the other question is left.
+  answers.updateBranch = { ok: true, updated: false, head: 'b'.repeat(40) };
+  const merged = await act(['merge', 'mine'], { client: fake.client });
+  assert.equal(merged.code, 0, merged.err);
+  const closed = fake.writes.filter((w) => w.kind === 'question-closed');
+  assert.deepEqual(closed.map((w) => w.data), [{ id: 'q-mine-1000001', why: 'Pull request #12 for mine was merged, so what this asked about has moved on' }]);
+  assert.deepEqual(Object.keys(views.questions), ['q-mine-1000002']);
+  // The next slice's pull request is refused: the refusal says to ask, and the question is asked.
+  fs.writeFileSync(featurePaths(wt).pr, `${JSON.stringify({ pr: 13, plan: 'docs/plans/b.md' })}\n`);
+  answers.updateBranch = { ok: false, refused: 'the branch is behind' };
+  const next = await act(['merge', 'mine'], { client: fake.client });
+  refusedInOneLine(next);
+  assert.match(next.err, /^Pull request #13 for mine couldn't be brought up to date: the branch is behind\. Ask the director, with --about merge; don't try again\.$/m);
+  assert.match((await ask('Pull request #13 cannot go in yet.', 'merge')).out, /Asked the director: q-mine-1000003/);
 }));
 
 test('start of work approved by the by-hand card takes the fixed done lines, whatever the foreman gives', () => withHome(async () => {
