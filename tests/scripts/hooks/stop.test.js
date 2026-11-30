@@ -259,6 +259,59 @@ test('under STOP, a front-desk command may carry the chat\'s own --session, and 
   });
 });
 
+test('under STOP, the cards may be asked in the chat with one --here, so the Lift STOP card can be shown there', async () => {
+  await withHome(async () => {
+    const { base, main } = makeProject();
+    try {
+      setStop({ by: 'prompt' });
+      const cli = `${PLUGIN}/scripts/frontdesk/cli.js`;
+      const ask = async (command, platform = 'linux') => guard(bash(main, command), { ...deps(base), platform });
+      for (const ok of [
+        `node "${cli}" cards --here --session chat-1`,
+        `node "${cli}" cards --session chat-1 --here`,
+        `node "${cli}" --here cards --session=chat-1`,
+        `node "${cli}" cards --here`,
+        `node "${cli}" cards '--here' --session chat-1`,
+        `node "${cli}" cards --her"e" --session chat-1`,
+        `node "${cli}" "cards" "--here" --session "chat-1"`,
+        `node "${cli}" again 3 --here --session chat-1`,
+        `node "${cli}" cards --here --session chat-1 2>/dev/null`,
+      ]) assert.equal(await ask(ok), undefined, ok);
+      // A Windows path, quoted or not: the backslashes fold to slashes there.
+      const win = cli.replaceAll('/', '\\');
+      for (const ok of [`node "${win}" cards --here --session chat-1`, `node ${win} cards --here --session chat-1`]) {
+        assert.equal(await ask(ok, 'win32'), undefined, ok);
+      }
+      assert.ok(denied(await ask(`node ${win} cards --here --session chat-1`, 'linux')));
+      for (const bad of [
+        `node "${cli}" cards --here --here --session chat-1`,
+        `node "${cli}" cards --here=1 --session chat-1`,
+        `node "${cli}" cards --here=`,
+        `node "${cli}" cards --HERE --session chat-1`,
+        `node "${cli}" cards -here --session chat-1`,
+        `node "${cli}" cards "--here --session chat-1"`,
+        `node "${cli}" cards --here --session chat-1 --all`,
+        `node "${cli}" cards --here --session $ID`,
+        `node "${cli}" cards --here; node "${cli}" record ruling`,
+        `node "${cli}" cards --here && git merge x`,
+        // Lifting held-back cards is a write, and so is anything that records an answer or starts work.
+        `node "${cli}" pull-cards --here --session chat-1`,
+        `node "${cli}" pull-cards`,
+        `node "${cli}" record ruling --here --session chat-1`,
+        `node "${cli}" card --here --session chat-1`,
+        `node "${cli}" confirm lift-stop --here --session chat-1`,
+        `node "${cli}" carry-on --here --session chat-1`,
+        `node "${cli}" again --here --session chat-1`,
+        `node "${cli}" views waiting --here`,
+        `node "${cli}" decision list --here`,
+        `node "${cli}" similar --here`,
+      ]) assert.ok(denied(await ask(bad)), bad);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
 test('under STOP, the foreman may read a wake and record it done, and nothing more of its commands', async () => {
   await withHome(async () => {
     const { base, main } = makeProject();

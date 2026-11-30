@@ -224,6 +224,11 @@ test('/cards/earnable says what a click on the alerts card would record, from th
   assert.deepEqual(await client.cards.earnable({ ...body, label: 'Not now' }), { ok: true, made: null });
   assert.equal((await client.cards.earnable({ ...body, label: 'Maybe' })).ok, false);
   assert.deepEqual(await client.cards.earnable({ ...body, message: `${card.data.question}\nAnd more words.`, label: 'Yes' }), { ok: true, made: null });
+  // The prompt record asks with the words the picker showed: the card without its set line is not the card, as before (only
+  // a hook that only reads may ask a trimmed card, through /cards/hook-shown and /cards/hook-click).
+  const trimmed = card.data.question.split('\n').slice(0, -1).join('\n');
+  assert.notEqual(trimmed, card.data.question);
+  assert.deepEqual(await client.cards.earnable({ ...body, message: trimmed, label: 'Yes' }), { ok: true, made: null });
   assert.equal(listEvents(stateDir(PROJECT), { report: () => {} }).length, before, 'nothing was written');
   assert.ok(!kept.has('alerts-ntfy'));
   assert.deepEqual(await client.cards.apply({ project: PROJECT }), { ok: true }, 'no signed click, nothing carried out');

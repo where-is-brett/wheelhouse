@@ -129,7 +129,9 @@ function isFeatureRead(command, pluginRoots, platform) {
 // `cards`, `decision list`, `decision show <n>`, `similar`, `similar <the request's words>` (see REQUEST), `again <n>`, `views <name>`,
 // `explain <term>` (one to four words of letters and digits, a word's parts joined by hyphens),
 // `preview <pull request>` and `show <work id>`. `cards` and `again` record which cards they handed out, and under STOP
-// the helper refuses that write, so the cards are still given. `card` and `record` write, so they
+// the helper refuses that write, so the cards are still given. Either may carry one `--here`, which only marks the cards it
+// gives to be asked in this chat (here.json): on an agent whose hooks only read, that is how the Lift STOP card is shown.
+// `pull-cards` lifts held-back cards, so it stays refused with or without `--here`. `card` and `record` write, so they
 // stay refused, as does every other form. The lineage hold lets the same forms through (ruling F70).
 const VIEW_NAMES = ['rulebook', 'waiting', 'ideas', 'glossary', 'settings', 'levels', 'work', 'survey'];
 const COUNT = /^[1-9][0-9]{0,8}$/;
@@ -156,7 +158,10 @@ export function isFrontDeskRead(command, pluginRoots, platform) {
   const given = scriptArguments(command, pluginRoots, platform, 'scripts/frontdesk/cli.js');
   const args = given === null ? null : withoutSessionFlag(given);
   if (args === null || args.length === 0) return false;
-  const [name, ...rest] = args;
+  const here = args.filter((a) => a === '--here').length;
+  if (here > 1) return false;
+  const [name, ...rest] = args.filter((a) => a !== '--here');
+  if (here === 1 && name !== 'cards' && name !== 'again') return false;
   if (name === 'cards') return rest.length === 0;
   if (name === 'similar') return rest.length === 0 || REQUEST.test(rest.join(' '));
   if (name === 'again' || name === 'preview') return rest.length === 1 && COUNT.test(rest[0]);

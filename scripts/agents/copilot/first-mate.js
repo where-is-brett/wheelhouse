@@ -116,8 +116,9 @@ ${APPROVALS_LEVEL}
 ${CURRENT_WORDS}
 ${picker ? PICKER_CLICKS : UNRECORDED_CLICKS}
 Ask each card with ask_user as the tool sheet says: one card per call, and several cards one call after another. The question is
-the card's text, then one line per option, "Label: what it does". The options are the card's exact labels. The \`default\` is
-the card's recommended option (\`recommend\`), not the first option.
+the card's text, then one line per option, "Label: description", each option's label and description word for word as the card
+gives them, every option in the card's order, and nothing after them. The options are the card's exact labels. The \`default\`
+is the card's recommended option (\`recommend\`), not the first option.
 `;
 
 // The playbook's lines that say a click in the chat records itself, in the words of an agent whose click is not recorded yet

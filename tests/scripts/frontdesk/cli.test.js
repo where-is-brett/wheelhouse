@@ -10,7 +10,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { main, foremanBrief, foremanCard, approveWorkInput, readInput, SEAT_WRITES, SEAT_REFUSAL, NO_SEAT_REFUSAL, seatRefusal, SESSION_NEEDED, RECORD_KINDS, needsApproval, MEANWHILE, CHECKS_UNSAID, RECENT_MS, RECENT_LEAD } from '../../../scripts/frontdesk/cli.js';
+import { main, foremanBrief, foremanCard, approveWorkInput, readInput, SEAT_WRITES, SEAT_REFUSAL, NO_SEAT_REFUSAL, seatRefusal, SESSION_NEEDED, RECORD_KINDS, needsApproval, MEANWHILE, CHECKS_UNSAID, RECENT_MS, RECENT_LEAD, cardWords, liftStopCard } from '../../../scripts/frontdesk/cli.js';
 import { cardsDue } from '../../../scripts/hooks/waiting-lines.js';
 import { numberedWaiting } from '../../../scripts/board/model.js';
 import { composeCard, whatProblem } from '../../../scripts/cards/compose.js';
@@ -2539,6 +2539,10 @@ test('under STOP the Lift All stop card says what was stopped and what still run
     assert.match(lift.question, /Stopped: 2 builders, the foreman\./);
     assert.match(lift.question, /Still running: .*\(holds your keys and refuses every change\) and the watcher \(idle, making no changes\)\./);
     assert.deepEqual(lift.options.map((o) => o.label), ['Lift All stop', 'Show me', 'Not now']);
+    // The added lines stay as written, so the rest of the card is the plain-words card the helper composes to find a click on it.
+    assert.match(lift.question, /Still running: the helper \(holds/);
+    const added = ' Stopped: 2 builders, the foreman. Still running: the helper (holds your keys and refuses every change) and the watcher (idle, making no changes).';
+    assert.equal(lift.question.replace(added, ''), liftStopCard(cardWords({ views: {}, own: {}, now: new Date() })).question.question);
   });
 });
 

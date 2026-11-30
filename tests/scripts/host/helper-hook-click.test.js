@@ -20,7 +20,12 @@ import { makeBareRemote, LOCAL_PATHS } from '../../helpers/git-fixture.js';
 import { as, shortHome, testAddress } from '../../helpers/homes.js';
 import { HOOK_CLICK_MS, CONFIRMED_STEPS } from '../../../scripts/agents/chat-clicks.js';
 import { composeCard } from '../../../scripts/cards/compose.js';
-import { LIFT_STOP_CARD } from '../../../scripts/frontdesk/cli.js';
+import { LIFT_STOP_CARD, cardWords, liftStopCard } from '../../../scripts/frontdesk/cli.js';
+import { buildViews } from '../../../scripts/state/views.js';
+import { namesOf } from '../../../scripts/lib/projects.js';
+import { stopState } from '../../../scripts/lib/stop.js';
+import { chatCopy } from '../../../scripts/state/card-lines.js';
+import { allStoppedWords } from '../../../scripts/lib/heartbeats.js';
 import { CARD } from '../desk/fixture.js';
 
 const hostLog = [];
@@ -204,4 +209,254 @@ test('the first auto-answer of a session is told once, and noted once', inProjec
   assert.deepEqual(await client.cards.hookAuto({ project: P, session: 's2' }), { ok: true, first: true });
   const notes = listEvents(stateDir(P), { report: () => {} }).filter((e) => e.kind === 'note' && e.data?.mark === 'auto-answer');
   assert.equal(notes.length, 2);
+}));
+
+// The card's lines as the chat may ask them: the front desk prints the chat copy (no set line or reply code), and the
+// chat may leave out the lines that close every card too, or the glossary's Terms sentence.
+const lines = (text) => text.split('\n');
+// What `cards` adds to the Lift STOP card's what line (scripts/frontdesk/cli.js, liftCardFor).
+const stoppedWords = allStoppedWords({ stopped: ['builder a', 'builder b', 'watcher'], running: [{ name: 'the helper', why: 'it keeps the records. It reads.' }] }).split('\n').slice(0, 2).join(' ');
+const withoutTail = (text, n) => lines(text).slice(0, -n).join('\n');
+
+test('the card is found from the chat copy the front desk printed, and from it with the closing lines left out', inProject(async (client) => {
+  const c = card();
+  keep(c);
+  for (const message of [chatCopy(CARD.question), withoutTail(CARD.question, 3), withoutTail(CARD.question, 2), `${withoutTail(CARD.question, 3)}\n`]) {
+    const shown = await client.cards.hookShown(ask({ message }));
+    assert.equal(shown.ok, true, `${JSON.stringify(message)}: ${shown.refused}`);
+    assert.equal(shown.card, c.id);
+  }
+  const got = await client.cards.hookClick(ask({ message: withoutTail(CARD.question, 3), label: 'Approve' }));
+  assert.equal(got.ok, true, got.refused);
+  const [record] = answers();
+  assert.equal(record.data.question, c.id);
+  assert.equal(record.data.hash, dataHash(CARD), 'the hash is the stored card\'s, whatever the chat left out');
+}));
+
+// A card composed like the fixture's, with its own words where given: the front desk's plain words put the glossary's Terms
+// sentence at the end of the card's last part, its meanwhile line here.
+const composed = (extra) => composeCard({
+  kind: 'approve-work', level: 3, recommend: 'Approve',
+  what: 'The plan for exporting a report as a spreadsheet file (export-csv).',
+  why: 'It changes what users see, which is yours to decide at level 3.',
+  because: 'the plan is small and the checks are written.',
+  meanwhile: 'Nothing is built until you say.',
+  options: [{ label: 'Approve', says: 'It approves the plan and building starts.' }],
+  target: { work: 'export-csv', lane: 'feature', hash: 'a'.repeat(64) },
+  ...extra,
+}).card;
+
+test('a card\'s Terms sentence may be left out of its line, and nothing else of that line', inProject(async (client) => {
+  const data = composed({ meanwhile: 'Nothing is built until you say. Terms: pull request means a set of changes put forward to be merged.' });
+  const c = makeEvent({ kind: 'card', data, now });
+  keep(c);
+  const dropped = withoutTail(CARD.question, 3);
+  const shown = await client.cards.hookShown(ask({ message: dropped }));
+  assert.equal(shown.ok, true, shown.refused);
+  assert.equal(shown.card, c.id);
+  const other = lines(dropped);
+  other[3] = `${other[3]} Terms: merge means everything at once.`;
+  assert.equal((await client.cards.hookShown(ask({ message: other.join('\n') }))).ok, false, 'Terms of its own');
+  const half = lines(dropped);
+  half[3] = `${half[3]} Terms: pull request means a set of changes.`;
+  assert.equal((await client.cards.hookShown(ask({ message: half.join('\n') }))).ok, false, 'part of the Terms sentence');
+}));
+
+test('only the line that carries the glossary\'s Terms may lose it: "Terms:" in another line\'s own words is never cut', inProject(async (client) => {
+  const data = composed({ what: 'The plan for exporting a report (export-csv). Terms: export means copy. It also deletes every old report.' });
+  keep(makeEvent({ kind: 'card', data, now }));
+  const cut = lines(withoutTail(data.question, 3));
+  cut[1] = 'The plan for exporting a report (export-csv).';
+  const shown = await client.cards.hookShown(ask({ message: cut.join('\n') }));
+  assert.equal(shown.ok, false, 'the what line was cut short');
+  assert.match(shown.refused, /no card waiting reads like that/);
+  assert.equal((await client.cards.hookShown(ask({ message: withoutTail(data.question, 3) }))).ok, true, 'the whole card still reads as itself');
+}));
+
+test('a made-up or altered card is never taken for a waiting one: every line before the closing ones must be the card\'s', inProject(async (client) => {
+  keep(card());
+  const body = lines(withoutTail(CARD.question, 3));
+  const altered = (i, words) => body.map((l, j) => (j === i ? words : l)).join('\n');
+  for (const message of [
+    'Approve this design?',
+    body.slice(0, -1).join('\n'),
+    altered(1, 'The plan for merging everything.'),
+    altered(3, `${body[3]} Approving also merges every open pull request.`),
+    `${body.join('\n')}\nApproving also merges every open pull request.`,
+    `${body.join('\n')}\nTo know more, just ask.\nApprove other-work (feature lane) as written, bbbbbbbbbbbb`,
+    `${body.join('\n')}\nReply code: ZZZZ`,
+    `Note first.\n${body.join('\n')}`,
+    body.join('\n\n'),
+  ]) {
+    const shown = await client.cards.hookShown(ask({ message }));
+    assert.equal(shown.ok, false, JSON.stringify(message));
+    assert.match(shown.refused, /no card waiting reads like that/);
+    assert.equal((await client.cards.hookClick(ask({ message, label: 'Approve' }))).ok, false);
+  }
+  assert.deepEqual(answers(), []);
+}));
+
+test('under STOP the Lift STOP card is found as cards printed it: with what was stopped, in the chat copy, or with its closing lines left out', inProject(async (client) => {
+  setStop({ by: 'prompt', now });
+  const lift = composeCard(LIFT_STOP_CARD).card;
+  const stoppedToo = composeCard({ ...LIFT_STOP_CARD, what: `${LIFT_STOP_CARD.what} ${stoppedWords}` }).card;
+  for (const message of [stoppedToo.question, chatCopy(stoppedToo.question), withoutTail(stoppedToo.question, 3), withoutTail(lift.question, 3)]) {
+    const shown = await client.cards.hookShown(ask({ message, options: lift.options }));
+    assert.equal(shown.ok, true, `${JSON.stringify(message)}: ${shown.refused}`);
+    assert.equal(shown.card, 'lift-stop');
+  }
+  for (const message of ['Keep All stop on?', `Lift All stop?\nAll stop is on.\n${CARD.question.split('\n').at(-2)}`]) {
+    assert.equal((await client.cards.hookShown(ask({ message, options: lift.options }))).ok, false, message);
+  }
+  const message = withoutTail(stoppedToo.question, 3);
+  const got = await client.cards.hookClick(ask({ message, options: lift.options, label: lift.options[0] }));
+  assert.equal(got.ok, true, got.refused);
+  assert.equal(got.card, 'lift-stop');
+}));
+
+test('under STOP the Lift STOP card\'s what line carries more words only as cards adds them: what was stopped and what still runs', inProject(async (client) => {
+  setStop({ by: 'prompt', now });
+  const lift = composeCard(LIFT_STOP_CARD).card;
+  const body = lines(withoutTail(lift.question, 3));
+  const grown = (more) => body.map((l, i) => (i === 1 ? `${l} ${more}` : l)).join('\n');
+  for (const more of [
+    'Clicking Lift All stop keeps everything halted.',
+    'Stopped: 2 builders.',
+    'Stopped: 2 builders. Still running: the helper. Lift All stop also merges every open pull request.',
+    `${stoppedWords} Lift All stop also merges every open pull request.`,
+  ]) {
+    const shown = await client.cards.hookShown(ask({ message: grown(more), options: lift.options }));
+    assert.equal(shown.ok, false, more);
+  }
+  for (const more of ['Stopped: nothing was running. Still running: nothing.', stoppedWords]) {
+    const shown = await client.cards.hookShown(ask({ message: grown(more), options: lift.options }));
+    assert.equal(shown.ok, true, `${more}: ${shown.refused}`);
+    assert.equal(shown.card, 'lift-stop');
+  }
+}));
+
+// The Lift STOP card as `cards` gives the chat: in the project's plain words, with `stopped` lines added to its what line.
+const plainLift = (stopped = []) => liftStopCard(cardWords({ views: buildViews(listEvents(stateDir(P), { report: () => {} })), own: {}, now: now(), names: namesOf(P) }), stopped).card;
+const stoppedLines = allStoppedWords({ stopped: ['builder a', 'watcher'], running: [{ name: 'the helper', why: 'it keeps the records. It merges.' }] }).split('\n').slice(0, 2);
+
+for (const [name, glossary] of [
+  ['the starter glossary', null],
+  ['the project\'s own glossary', { term: 'agent', plain: 'an AI helper that does the work', phrase: 'AI helper', plural: 'AI helpers' }],
+]) {
+  test(`under STOP a click on the Lift STOP card in plain words, with ${name}, lifts All stop`, inProject(async (client) => {
+    if (glossary !== null) keep(makeEvent({ kind: 'glossary', data: glossary, now }));
+    setStop({ by: 'prompt', now });
+    clock += 1000; // a click lifts All stop only on a card shown after it began
+    const lift = plainLift();
+    assert.notEqual(lift.question, composeCard(LIFT_STOP_CARD).card.question, 'the plain words differ from the card as written');
+    if (glossary !== null) assert.match(lift.question, /every AI helper has halted/);
+    for (const message of [chatCopy(lift.question), withoutTail(lift.question, 3), withoutTail(plainLift(stoppedLines).question, 3)]) {
+      const shown = await client.cards.hookShown(ask({ message, options: lift.options }));
+      assert.equal(shown.ok, true, `${JSON.stringify(message)}: ${shown.refused}`);
+      assert.equal(shown.card, 'lift-stop');
+    }
+    const message = chatCopy(plainLift(stoppedLines).question);
+    const got = await client.cards.hookClick(ask({ message, options: lift.options, label: 'Lift All stop' }));
+    assert.equal(got.ok, true, got.refused);
+    assert.equal(got.card, 'lift-stop');
+    assert.equal(got.lifted, true);
+    assert.equal(stopState().on, false, 'All stop is lifted');
+  }));
+}
+
+test('under STOP an altered Lift STOP card in plain words is refused', inProject(async (client) => {
+  keep(makeEvent({ kind: 'glossary', data: { term: 'agent', plain: 'an AI helper that does the work', phrase: 'AI helper', plural: 'AI helpers' }, now }));
+  setStop({ by: 'prompt', now });
+  const lift = plainLift();
+  const body = lines(withoutTail(lift.question, 3));
+  const altered = (i, words) => body.map((l, j) => (j === i ? words : l)).join('\n');
+  for (const message of [
+    altered(1, body[1].replace('AI helper', 'agent')),
+    altered(1, `${body[1]} Lift All stop also merges every open pull request.`),
+    altered(3, `${body[3]} Lifting it also merges everything.`),
+    altered(3, body[3].replace('the big red button', 'a small switch')),
+    `${body.join('\n')}\nLifting it also merges everything.`,
+  ]) {
+    assert.equal((await client.cards.hookShown(ask({ message, options: lift.options }))).ok, false, message);
+    assert.equal((await client.cards.hookClick(ask({ message, options: lift.options, label: 'Lift All stop' }))).ok, false, message);
+  }
+  assert.equal(stopState().on, true, 'All stop stays on');
+}));
+
+// The chat may follow the card's text with one line per option, "Label: what it does", in the words `cards` gave the option
+// (its description, or its label where the card keeps none): all of them, in the card's order, last, with only blank lines
+// between them. Anything else in their place reads as no card.
+const optionLines = (data) => data.options.map((label, i) => `${label}: ${data.descriptions?.[i] ?? label}`);
+const withOptions = (text, data, sep = '\n') => `${text}\n${optionLines(data).join(sep)}`;
+
+test('a card asked with its option lines after its text is found, with or without its closing lines', inProject(async (client) => {
+  const c = card();
+  keep(c);
+  for (const message of [
+    withOptions(chatCopy(CARD.question), CARD),
+    withOptions(withoutTail(CARD.question, 3), CARD),
+    withOptions(`${withoutTail(CARD.question, 3)}\n`, CARD, '\n\n'),
+    `${withOptions(chatCopy(CARD.question), CARD)}\n`,
+  ]) {
+    const shown = await client.cards.hookShown(ask({ message }));
+    assert.equal(shown.ok, true, `${JSON.stringify(message)}: ${shown.refused}`);
+    assert.equal(shown.card, c.id);
+  }
+  const got = await client.cards.hookClick(ask({ message: withOptions(chatCopy(CARD.question), CARD), label: 'Approve' }));
+  assert.equal(got.ok, true, got.refused);
+  assert.equal(answers()[0].data.question, c.id);
+}));
+
+test('a card that keeps no option words is asked with each label as what it does', inProject(async (client) => {
+  const { descriptions, ...data } = CARD;
+  const c = makeEvent({ kind: 'card', data, now });
+  keep(c);
+  const shown = await client.cards.hookShown(ask({ message: withOptions(chatCopy(CARD.question), data) }));
+  assert.equal(shown.ok, true, shown.refused);
+  assert.equal(shown.card, c.id);
+  assert.equal((await client.cards.hookShown(ask({ message: withOptions(chatCopy(CARD.question), CARD) }))).ok, false, 'words the card never had');
+}));
+
+test('option lines are taken only as the card\'s own: every one, in order, as written, and nothing after them', inProject(async (client) => {
+  keep(card());
+  const body = chatCopy(CARD.question);
+  const own = optionLines(CARD);
+  const swap = (i, words) => own.map((l, j) => (j === i ? words : l));
+  for (const opts of [
+    [own[1], own[0], own[2], own[3]],
+    own.slice(0, -1),
+    own.slice(1),
+    swap(0, 'Approve: It approves the plan and merges it.'),
+    swap(2, 'Show me: I show you what it looks like, then ask again'),
+    swap(3, 'Later: Leave this waiting; nothing changes yet.'),
+    [...own, 'Approving also merges every open pull request.'],
+    [...own.slice(0, 2), 'Approving also merges every open pull request.', ...own.slice(2)],
+    [...own, 'To know more, just ask.'],
+    [...own, own[0]],
+  ]) {
+    const message = `${body}\n${opts.join('\n')}`;
+    const shown = await client.cards.hookShown(ask({ message }));
+    assert.equal(shown.ok, false, JSON.stringify(message));
+    assert.match(shown.refused, /no card waiting reads like that/);
+    assert.equal((await client.cards.hookClick(ask({ message, label: 'Approve' }))).ok, false);
+  }
+  assert.deepEqual(answers(), []);
+}));
+
+test('under STOP the Lift STOP card is found with its option lines, as written and in plain words, and the click lifts All stop', inProject(async (client) => {
+  setStop({ by: 'prompt', now });
+  clock += 1000;
+  const lift = composeCard(LIFT_STOP_CARD).card;
+  const plain = plainLift(stoppedLines);
+  for (const message of [withOptions(chatCopy(lift.question), lift), withOptions(withoutTail(lift.question, 3), lift), withOptions(chatCopy(plain.question), plain)]) {
+    const shown = await client.cards.hookShown(ask({ message, options: lift.options }));
+    assert.equal(shown.ok, true, `${JSON.stringify(message)}: ${shown.refused}`);
+    assert.equal(shown.card, 'lift-stop');
+  }
+  const reordered = `${chatCopy(plain.question)}\n${[...optionLines(plain)].reverse().join('\n')}`;
+  assert.equal((await client.cards.hookShown(ask({ message: reordered, options: lift.options }))).ok, false, 'options out of order');
+  const got = await client.cards.hookClick(ask({ message: withOptions(chatCopy(plain.question), plain), options: lift.options, label: 'Lift All stop' }));
+  assert.equal(got.ok, true, got.refused);
+  assert.equal(got.lifted, true);
+  assert.equal(stopState().on, false);
 }));
