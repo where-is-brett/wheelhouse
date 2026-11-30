@@ -122,19 +122,21 @@ test('builder-started records the piece from what the builder adopted, writes th
   assert.equal(fake.writes.length, 1);
 }));
 
-test('builder-started --session keeps the local_ id Desktop gave for wakes, and the transcript id beside it', () => withHome(async () => {
+test('builder-started --session keeps the local_ id Desktop gave as localId, for wakes, and the transcript id as sessionId', () => withHome(async () => {
   const checkout = await project({ git: true });
   const fake = fakeClient({ views: views() });
   await act(START, { client: fake.client, route: () => 'desktop', findings: NO_CWD, ...noWaker([]) });
   const tree = await desktopWorktree(checkout, 'add-export-1');
   recordBuilder(P, 'add-export', { sessionId: S, worktree: tree, branch: 'claude/add-export-1', now });
-  const bad = await act(['builder-started', 'add-export', '--session', 'local x'], { client: fake.client, route: () => 'desktop', findings: NO_CWD, ...noWaker([]) });
-  assert.equal(bad.code, 1);
+  for (const wrong of ['local x', '../local_aaaaaaaa', 'local_aaaaaaaa-1111-2222-3333-444444444444;rm', S]) {
+    const bad = await act(['builder-started', 'add-export', '--session', wrong], { client: fake.client, route: () => 'desktop', findings: NO_CWD, ...noWaker([]) });
+    assert.equal(bad.code, 1, wrong);
+  }
   const r = await act(['builder-started', 'add-export', '--session', LOCAL], { client: fake.client, route: () => 'desktop', findings: NO_CWD, ...noWaker([]) });
   assert.equal(r.code, 0, r.err);
-  assert.equal(fake.writes[0].data.session, LOCAL);
+  assert.equal(fake.writes[0].data.session, S, 'the record keeps the transcript id');
   const kept = JSON.parse(fs.readFileSync(sessionFile(P, 'add-export'), 'utf8'));
-  assert.deepEqual({ id: kept.sessionId, transcript: kept.transcriptId }, { id: LOCAL, transcript: S });
+  assert.deepEqual({ id: kept.sessionId, local: kept.localId }, { id: S, local: LOCAL }, 'sessionId stays the transcript id every other reader reads');
 }));
 
 test('the foreman\'s own session may be a local_ id', () => withHome(async () => {

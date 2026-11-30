@@ -338,3 +338,33 @@ test('a queued wake for a piece at the director\'s helm is not queued for send_m
   assert.deepEqual(out.map((x) => [x.kind, x.work, x.sessionId]), [['feature-wake', 'login-page', SESSION]]);
   assert.equal(state.calls.length, 0, 'nothing is started');
 }));
+
+test('on desktop a wake goes to the local_ id Desktop gave the builder, while the transcript id stays the session file\'s sessionId', () => withHome(async () => {
+  const checkout = await project();
+  const dir = worktree(checkout, 'login-page');
+  writeBaseline(P, 'login-page', dir);
+  fs.mkdirSync(path.dirname(sessionFile(P, 'login-page')), { recursive: true });
+  const SESSION = '11111111-2222-4333-8444-555555555555';
+  const LOCAL = 'local_aaaaaaaa-1111-2222-3333-444444444444';
+  fs.writeFileSync(sessionFile(P, 'login-page'), `${JSON.stringify({ sessionId: SESSION, localId: LOCAL, worktree: dir, at: new Date(T0).toISOString() })}\n`);
+  const { w } = setUp('desktop', { locate: () => dir });
+  const bundle = writeWake(P, { to: 'feature', work: 'login-page', events: [{ type: 'build', id: 'e1', detail: {} }], digest: [], dropped: 0 }, { now: () => new Date(T0) });
+  await w.wakeFeature('login-page', bundle).catch(() => {});
+  await w.pump();
+  assert.deepEqual(takeWakes(P).map((x) => x.sessionId), [LOCAL]);
+  const resumed = await w.resumeFeature({ work: 'login-page', prompt: 'carry on' });
+  assert.equal(resumed.sessionId, LOCAL);
+}));
+
+test('a local_ id kept as a session file\'s sessionId is no session to resume on the background route', () => withHome(async () => {
+  const checkout = await project();
+  const dir = worktree(checkout, 'login-page');
+  writeBaseline(P, 'login-page', dir);
+  fs.mkdirSync(path.dirname(sessionFile(P, 'login-page')), { recursive: true });
+  fs.writeFileSync(sessionFile(P, 'login-page'), `${JSON.stringify({ sessionId: 'local_aaaaaaaa-1111-2222-3333-444444444444', worktree: dir, at: new Date(T0).toISOString() })}\n`);
+  const { w, state } = setUp('background', { locate: () => dir, onError: () => {} });
+  const bundle = writeWake(P, { to: 'feature', work: 'login-page', events: [{ type: 'build', id: 'e1', detail: {} }], digest: [], dropped: 0 }, { now: () => new Date(T0) });
+  await w.wakeFeature('login-page', bundle).catch(() => {});
+  await w.pump();
+  assert.equal(state.calls.length, 0, 'claude --resume is never given a local_ id');
+}));

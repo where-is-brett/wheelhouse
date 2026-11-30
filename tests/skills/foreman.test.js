@@ -230,6 +230,8 @@ test('the Desktop loop names the offer, Auto, nesting from the probe, stop_sessi
   // Offers carry nothing from a wake: the title and prompt are `act start`'s own.
   assert.match(desktop, /Desktop offer: /);
   assert.match(desktop, /act builder-started/);
+  // A builder that stopped at the folder check is not waited on: the piece waits for a restart with the worktree switch on.
+  assert.match(desktop, /isn't a linked worktree[^\n]*waits for a restart with the worktree switch on/);
   // The commands the section names are ones the scripts have.
   assert.doesNotMatch(desktop, /`(git|npm|gh|glab|cd|rm|bash|sh|node -e) /);
 });

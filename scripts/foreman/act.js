@@ -778,12 +778,10 @@ async function resumeOffer(ctx, work, rest) {
   await offer(ctx, work, { views, found, text, worktree, resume: true });
 }
 
-// The id of the piece's session as its own hook sees it (the transcript id), or null: the session file keeps it beside the
-// `local_` id Desktop gave, which is the id a wake is sent to.
+// The session id kept for the piece (its transcript id, as its own hook sees it), or null.
 function readSessionId(project, work) {
   try {
     const kept = JSON.parse(fs.readFileSync(sessionFile(project, work), 'utf8'));
-    if (typeof kept?.transcriptId === 'string') return kept.transcriptId;
     return typeof kept?.sessionId === 'string' ? kept.sessionId : null;
   } catch {
     return null;
@@ -807,9 +805,10 @@ async function missedResume(ctx, work, existing, resumed, stray) {
 async function builderStarted(ctx, work, rest) {
   const found = flagsOf(rest, ['session'], 'builder-started');
   // The `local_` id Desktop gave the session: a message is sent to it, where the transcript id the hook records finds no session.
+  // The session file keeps it as `localId`; its `sessionId` stays the transcript id, which every other reader of the file reads.
   const local = single(found, 'session');
-  if (local !== undefined && !/^[A-Za-z0-9_-]{8,64}$/.test(local)) refuse('--session is the id Desktop gave the builder\'s session');
-  const sessionKept = (record) => ({ sessionId: local ?? record.sessionId, transcriptId: record.sessionId });
+  if (local !== undefined && !/^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(local)) refuse('--session is the local_ id Desktop gave the builder\'s session');
+  const sessionKept = (record) => ({ sessionId: record.sessionId, ...(local === undefined ? {} : { localId: local }) });
   const views = await ctx.views();
   if (!isPlain(views.work[work]?.work?.data)) refuse(`There is no work named ${work} in state`);
   const existing = featureOf(views, work);
@@ -817,7 +816,7 @@ async function builderStarted(ctx, work, rest) {
     // A session started afresh after Desktop closed (resume-offer): the new session is kept for the same worktree, so a wake finds
     // it. One that came up in any other worktree is not this piece's.
     const again = readBuilder(ctx.project, work);
-    const fresh = again !== null && again.sessionId !== (readSessionId(ctx.project, work) ?? existing.session) && again.endedAt === undefined;
+    const fresh = again !== null && again.sessionId !== existing.session && again.endedAt === undefined && readSessionId(ctx.project, work) !== again.sessionId;
     const same = fresh && path.resolve(again.worktree) === path.resolve(existing.worktree);
     if (same) {
       fs.mkdirSync(path.dirname(sessionFile(ctx.project, work)), { recursive: true });
@@ -855,7 +854,7 @@ async function builderStarted(ctx, work, rest) {
   writeWhole(featurePaths(worktree).brief, pending.text);
   const hash = briefHash(pending.text);
   if (hash !== pending.hash) refuse(`${work}'s kept brief doesn't match its hash, so nothing was recorded`);
-  await ctx.write('feature', { work, step: 'started', worktree, branch: record.branch, session: local ?? record.sessionId, brief: hash });
+  await ctx.write('feature', { work, step: 'started', worktree, branch: record.branch, session: record.sessionId, brief: hash });
   fs.mkdirSync(path.dirname(sessionFile(ctx.project, work)), { recursive: true });
   writeJsonFile(sessionFile(ctx.project, work), { ...sessionKept(record), worktree, at: ctx.now().toISOString() });
   dropPending(ctx.project, work);
